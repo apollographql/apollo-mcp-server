@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use rmcp::model::{ClientCapabilities, ErrorCode, Extensions, Resource, Tool};
 use serde_json::Value;
-use url::Url;
+use url::{Position, Url};
 
 use crate::apps::manifest::{AppLabels, CSPSettings, WidgetSettings};
 use crate::errors::McpError;
@@ -72,6 +72,17 @@ impl App {
         let mut resource = Resource::new(self.uri.to_string(), self.name.clone());
         resource.description = self.description.clone();
         resource
+    }
+
+    /// The resource URI without its fragment. The fragment is the manifest hash, which a
+    /// client may hold stale or omit, so it doesn't identify the resource.
+    pub(crate) fn resource_id(&self) -> &str {
+        &self.uri[..Position::AfterQuery]
+    }
+
+    /// Whether `uri` names this app's resource.
+    pub(crate) fn serves(&self, uri: &Url) -> bool {
+        self.resource_id() == &uri[..Position::AfterQuery]
     }
 }
 

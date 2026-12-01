@@ -686,7 +686,7 @@ impl Running {
 
         let app_param = app_param.or_else(|| {
             self.exported_apps()
-                .find(|app| app.uri.path() == request_uri.path())
+                .find(|app| app.serves(&request_uri))
                 .map(|app| app.name.clone())
         });
         if let Some(app_name) = app_param {
@@ -3723,7 +3723,14 @@ mod tests {
             ] {
                 assert_eq!(read(uri).await["result"]["contents"][0]["text"], "records");
             }
-            assert!(read("ui://widget/forgotten#local").await["error"].is_object());
+            for uri in [
+                "ui://widget/forgotten#local",
+                "ui://other/records",
+                "https://widget/records",
+                "ui://widget/records?page=2",
+            ] {
+                assert_eq!(read(uri).await["error"]["code"], -32002, "{uri}");
+            }
         }
 
         #[rstest::rstest]
@@ -3738,9 +3745,9 @@ mod tests {
             &[("records", "Unlisted")],
             "records/Unlisted conflicts with an enabled built-in tool"
         )]
-        #[case::shared_resource_path(
+        #[case::shared_resource(
             &[("alias", "GetRecord"), ("records", "GetRecord")],
-            "alias and records share resource path /records"
+            "alias and records share resource ui://widget/records"
         )]
         fn exports_reject_invalid_selections(
             #[case] selection: &[(&str, &str)],
