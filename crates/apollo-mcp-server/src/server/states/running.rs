@@ -435,6 +435,12 @@ impl Running {
         let start = std::time::Instant::now();
         let tool_name = request.name;
         let app_param = self.target_app(extensions, &tool_name);
+        // MCP Apps read structured_content from their own tools and from `execute`,
+        // which an app exposed without the app parameter calls on the shared endpoint.
+        let serves_app = app_param.is_some()
+            || (tool_name == EXECUTE_TOOL_NAME
+                && self.execute_tool.is_some()
+                && !self.exports.is_empty());
         let axum_parts = extensions.get::<axum::http::request::Parts>();
 
         let mut result = if tool_name == INTROSPECT_TOOL_NAME
@@ -567,8 +573,8 @@ impl Running {
             .build()
             .add(1, &attributes);
 
-        // MCP Apps rely on structured_content; only strip for non-app calls with older protocol versions.
-        if app_param.is_none()
+        // Only strip structured_content for non-app calls with older protocol versions.
+        if !serves_app
             && !self.client_supports_output_schema(protocol_version)
             && let Ok(r) = &mut result
         {
@@ -3640,6 +3646,55 @@ mod tests {
             }
             app_queries.assert_async().await;
             assert!(call("Unlisted").await["error"].is_object());
+        }
+
+        #[rstest::rstest]
+        #[case::builtin_with_exports(true, true)]
+        #[case::builtin_without_exports(true, false)]
+        #[case::operation_named_execute(false, true)]
+        #[tokio::test]
+        async fn shared_endpoint_keeps_execute_structured_content_for_exposed_apps(
+            #[case] builtin: bool,
+            #[case] exports: bool,
+        ) {
+            let mut running = running_with_shared_exports();
+            if !exports {
+                running.exports = Default::default();
+            }
+            let arguments = if builtin {
+                running.execute_tool = Some(Execute::new(MutationMode::None, None));
+                serde_json::json!({"query": "query Ping { __typename }"})
+            } else {
+                running
+                    .update_operations(vec![
+                        ("query execute { __typename }".to_owned(), None).into(),
+                    ])
+                    .await;
+                serde_json::json!({})
+            };
+            let mut upstream = mockito::Server::new_async().await;
+            running.endpoint = upstream.url().parse().unwrap();
+            let _upstream = upstream
+                .mock("POST", "/")
+                .with_header("content-type", "application/json")
+                .with_body(r#"{"data":{"__typename":"Query"}}"#)
+                .create_async()
+                .await;
+            let executed = shared_request(
+                &running,
+                "tools/call",
+                serde_json::json!({
+                    "name": EXECUTE_TOOL_NAME,
+                    "arguments": arguments,
+                }),
+            )
+            .await;
+            let expected =
+                (builtin && exports).then(|| serde_json::json!({"data": {"__typename": "Query"}}));
+            assert_eq!(
+                executed["result"].get("structuredContent").cloned(),
+                expected
+            );
         }
 
         #[tokio::test]
