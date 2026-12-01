@@ -41,7 +41,7 @@ pub(crate) async fn get_app_resource(
 ) -> Result<(ResourceContents, ResourceOrigin), ErrorData> {
     let Some(app) = apps
         .iter()
-        .find(|app| app.uri.path() == request_uri.path() && app.name == app_name)
+        .find(|app| app.name == app_name && app.serves(&request_uri))
     else {
         return Err(ErrorData::resource_not_found(
             format!("Resource not found for URI: {}", request.uri),
@@ -455,8 +455,13 @@ mod tests {
         assert!(meta.is_none(), "{meta:?}");
     }
 
+    #[rstest::rstest]
+    #[case::path("ui://widget/NonExistent")]
+    #[case::host("ui://other/TestApp")]
+    #[case::scheme("https://widget/TestApp")]
+    #[case::query("ui://widget/TestApp?page=2")]
     #[tokio::test]
-    async fn get_app_resource_returns_error_for_nonexistent_resource() {
+    async fn get_app_resource_returns_error_for_nonexistent_resource(#[case] uri: &str) {
         let app = App {
             name: "TestApp".to_string(),
             description: None,
@@ -470,8 +475,8 @@ mod tests {
 
         let result = get_app_resource(
             &[app],
-            rmcp::model::ReadResourceRequestParams::new("ui://widget/NonExistent"),
-            "ui://widget/NonExistent".parse().unwrap(),
+            rmcp::model::ReadResourceRequestParams::new(uri),
+            uri.parse().unwrap(),
             &AppTarget::AppsSDK,
             true,
             "TestApp",

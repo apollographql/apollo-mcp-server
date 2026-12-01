@@ -36,7 +36,7 @@ pub(crate) fn resolve_exports(
     is_builtin: impl Fn(&str) -> bool,
 ) -> Result<AppExports, String> {
     let mut exports = BTreeMap::new();
-    let mut paths = BTreeMap::new();
+    let mut resources = BTreeMap::new();
     let selected = allowlist
         .iter()
         .flat_map(|(app, tools)| tools.iter().map(move |tool| (app, tool)));
@@ -46,12 +46,13 @@ pub(crate) fn resolve_exports(
             return Err(format!("{} apps are named {app}", owners.len()));
         };
         let tools = owner.tools.iter().filter(|t| t.tool.name == *tool).count();
-        let path = owner.uri.path();
-        // Shared resource reads identify the app by its URI path alone.
-        let shares_path = paths.insert(path, app).filter(|other| *other != app);
+        let resource = owner.resource_id();
+        let shares_resource = resources
+            .insert(resource, app)
+            .filter(|other| *other != app);
         let problem = [
             (tools != 1).then(|| format!("{app} has {tools} tools named {tool}")),
-            shares_path.map(|other| format!("{other} and {app} share resource path {path}")),
+            shares_resource.map(|other| format!("{other} and {app} share resource {resource}")),
             is_builtin(tool)
                 .then(|| format!("{app}/{tool} conflicts with an enabled built-in tool")),
             exports
