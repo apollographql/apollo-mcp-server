@@ -4,6 +4,30 @@ All notable changes to this project will be documented in this file.
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.3.1 (2026-12-01)
+
+### Fixes
+
+#### Match app resource reads on the whole URI, not only its path - @DaleSeo #956
+
+`resources/read` chose an app by the path of the requested URI alone. A request for `ui://other/records` returned the widget that the server lists as `ui://widget/records#<hash>`. The server now compares the scheme, host, path and query, and returns "resource not found" for any other URI. The fragment is still ignored, so a client can send a stale hash or none.
+
+#### Keep `execute` structured content for apps exposed without the app parameter - @DaleSeo #953
+
+When `apps.expose_without_app_param` exposes app tools on `/mcp`, the `execute` tool now returns `structuredContent` there, as it does on `/mcp?app=<name>`. Previously, the server removed it unless `overrides.enable_output_schema` was on and the client used MCP 2025-06-18 or newer. Apps that read `structuredContent`, such as apps built with `@apollo/client-ai-apps`, got empty results for every query they ran after they opened.
+
+#### Stop rejecting exposed app tools that share a name with a `param_headers` operation - @DaleSeo #955
+
+A tool listed under `apps.expose_without_app_param` replaces the operation of the same name. If that operation had an `overrides.param_headers` entry, the server still checked calls to the app tool for the operation's `Mcp-Param-*` header. Clients on protocol `2026-07-28` or later don't send that header for the app tool, so every call failed with HTTP 400 and JSON-RPC error `-32020`. The server no longer applies the operation's `param_headers` entry to an exposed app tool.
+
+#### Keep the server running when a reloaded configuration fails at startup - @DaleSeo #951
+
+With `streamable_http` transport, the server restarts in place when its configuration file changes. Before, it only checked that the new file parsed. A file that parsed but failed a later startup check stopped the server, for example when `apps.expose_without_app_param` listed a misspelled tool name.
+
+The server now runs every startup check on the new configuration before it stops. If a check fails, the server logs the error and keeps running with its current configuration. It still stops if it can't bind the new `address` or `port`, because it can't check them until it restarts.
+
+A second `SIGHUP` now reloads the configuration again. Before, only the first `SIGHUP` after a start or restart had an effect.
+
 ## 2.3.0 (2026-11-26)
 
 ### Features
