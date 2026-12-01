@@ -375,8 +375,56 @@ async fn app_tool_sharing_an_annotated_operation_name_is_reported() {
     let apps = [app_reusing_operation_name(&running).await];
 
     assert_eq!(
-        app_tool_collisions(&running.param_headers, &apps),
+        app_tool_collisions(&running.param_headers, &apps, &Default::default()),
         vec![("MyApp", "GetWorkflow")]
+    );
+}
+
+async fn running_exposing_app_tool(endpoint: url::Url) -> Running {
+    let mut running = running_with_param_header(endpoint).await;
+    running.apps = vec![app_reusing_operation_name(&running).await];
+    let allowlist = [("MyApp".to_owned(), vec!["GetWorkflow".to_owned()])].into();
+    running.exports = crate::apps::resolve_exports(&running.apps, &allowlist, |_| false).unwrap();
+    running
+}
+
+#[tokio::test]
+async fn exposed_app_tool_sharing_an_annotated_operation_name_is_not_reported() {
+    let running = running_exposing_app_tool("http://localhost:4000".parse().unwrap()).await;
+
+    assert_eq!(
+        app_tool_collisions(&running.param_headers, &running.apps, &running.exports),
+        vec![]
+    );
+}
+
+#[rstest::rstest]
+#[case::without_app_param("/mcp")]
+#[case::with_app_param("/mcp?app=MyApp")]
+#[tokio::test]
+async fn exposed_app_tool_sharing_an_annotated_name_runs_without_the_param_header(
+    #[case] uri: &str,
+) {
+    let mut upstream = mockito::Server::new_async().await;
+    let graphql = upstream
+        .mock("POST", "/")
+        .with_header("Content-Type", "application/json")
+        .with_body(r#"{"data": {"workflow": "running"}}"#)
+        .create_async()
+        .await;
+    let running = running_exposing_app_tool(upstream.url().parse().unwrap()).await;
+    let _shutdown = running.cancellation_token.clone().drop_guard();
+
+    let (status, body) = send(
+        &running,
+        tools_call_at(uri, Some(ProtocolVersion::STANDARD_HEADERS), "wf-1", None),
+    )
+    .await;
+
+    graphql.assert_async().await;
+    assert_eq!(
+        (status, body["result"]["isError"].clone()),
+        (StatusCode::OK, json!(false))
     );
 }
 

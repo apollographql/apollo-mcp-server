@@ -110,7 +110,6 @@ impl Starting {
             self.config.enable_output_schema,
         )
         .map_err(ServerError::Apps)?;
-        warn_app_tool_collisions(&self.config.param_headers, &apps);
         let prompts = crate::prompts::load_from_path(&self.config.prompts_dir)
             .map_err(ServerError::Prompts)?;
         let schema = Arc::new(RwLock::new(self.schema));
@@ -219,6 +218,7 @@ impl Starting {
         )
         .map_err(|err| ServerError::Apps(format!("apps.expose_without_app_param: {err}")))?;
         crate::apps::warn_shadowed(&running.exports, &running.operations.read().await);
+        warn_app_tool_collisions(&running.param_headers, &running.apps, &running.exports);
 
         match self.config.transport {
             Transport::StreamableHttp {
