@@ -437,8 +437,10 @@ impl Running {
         let app_param = self.target_app(extensions, &tool_name);
         // MCP Apps read structured_content from their own tools and from `execute`,
         // which an app exposed without the app parameter calls on the shared endpoint.
-        let serves_app =
-            app_param.is_some() || (tool_name == EXECUTE_TOOL_NAME && !self.exports.is_empty());
+        let serves_app = app_param.is_some()
+            || (tool_name == EXECUTE_TOOL_NAME
+                && self.execute_tool.is_some()
+                && !self.exports.is_empty());
         let axum_parts = extensions.get::<axum::http::request::Parts>();
 
         let mut result = if tool_name == INTROSPECT_TOOL_NAME
@@ -3647,17 +3649,29 @@ mod tests {
         }
 
         #[rstest::rstest]
-        #[case::with_exports(true)]
-        #[case::without_exports(false)]
+        #[case::builtin_with_exports(true, true)]
+        #[case::builtin_without_exports(true, false)]
+        #[case::operation_named_execute(false, true)]
         #[tokio::test]
         async fn shared_endpoint_keeps_execute_structured_content_for_exposed_apps(
+            #[case] builtin: bool,
             #[case] exports: bool,
         ) {
             let mut running = running_with_shared_exports();
             if !exports {
                 running.exports = Default::default();
             }
-            running.execute_tool = Some(Execute::new(MutationMode::None, None));
+            let arguments = if builtin {
+                running.execute_tool = Some(Execute::new(MutationMode::None, None));
+                serde_json::json!({"query": "query Ping { __typename }"})
+            } else {
+                running
+                    .update_operations(vec![
+                        ("query execute { __typename }".to_owned(), None).into(),
+                    ])
+                    .await;
+                serde_json::json!({})
+            };
             let mut upstream = mockito::Server::new_async().await;
             running.endpoint = upstream.url().parse().unwrap();
             let _upstream = upstream
@@ -3671,11 +3685,12 @@ mod tests {
                 "tools/call",
                 serde_json::json!({
                     "name": EXECUTE_TOOL_NAME,
-                    "arguments": {"query": "query Ping { __typename }"},
+                    "arguments": arguments,
                 }),
             )
             .await;
-            let expected = exports.then(|| serde_json::json!({"data": {"__typename": "Query"}}));
+            let expected =
+                (builtin && exports).then(|| serde_json::json!({"data": {"__typename": "Query"}}));
             assert_eq!(
                 executed["result"].get("structuredContent").cloned(),
                 expected
