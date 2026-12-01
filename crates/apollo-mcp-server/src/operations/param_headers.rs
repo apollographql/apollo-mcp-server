@@ -12,7 +12,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 
 use super::{Operation, schema_walker::NotHeaderPrimitive};
-use crate::apps::App;
+use crate::apps::{App, AppExports};
 
 /// The JSON Schema keyword that marks a tool parameter for header mirroring.
 pub(crate) const X_MCP_HEADER: &str = "x-mcp-header";
@@ -153,12 +153,13 @@ fn unmatched_operations<'a>(
 ///
 /// In app mode `call_tool` runs the app tool, but rmcp's `get_tool` has no request
 /// context and checks the operation's annotations, so every such call fails with
-/// `-32020`.
+/// `-32020`. An exposed tool name is exempt: it never runs the operation.
 pub(crate) fn warn_app_tool_collisions(
     param_headers: &HashMap<String, ParamHeaders>,
     apps: &[App],
+    exports: &AppExports,
 ) {
-    for (app, tool) in app_tool_collisions(param_headers, apps) {
+    for (app, tool) in app_tool_collisions(param_headers, apps, exports) {
         tracing::warn!(
             app,
             tool,
@@ -170,6 +171,7 @@ pub(crate) fn warn_app_tool_collisions(
 pub(crate) fn app_tool_collisions<'a>(
     param_headers: &HashMap<String, ParamHeaders>,
     apps: &'a [App],
+    exports: &AppExports,
 ) -> Vec<(&'a str, &'a str)> {
     apps.iter()
         .flat_map(|app| {
@@ -177,7 +179,7 @@ pub(crate) fn app_tool_collisions<'a>(
                 .iter()
                 .map(move |tool| (app.name.as_str(), tool.tool.name.as_ref()))
         })
-        .filter(|(_, tool)| param_headers.contains_key(*tool))
+        .filter(|(_, tool)| param_headers.contains_key(*tool) && !exports.contains_key(*tool))
         .collect()
 }
 

@@ -387,7 +387,7 @@ Header names must be valid HTTP header tokens and unique within an operation, ig
 
 The header is only a reliable copy of the argument on `tools/call` requests for the annotated tool, made with protocol `2026-07-28` or later. If your proxy authorizes on the header, also reject requests with an earlier or missing `MCP-Protocol-Version`. And disable the [`execute` tool](#introspection-tools) or gate it the same way, because it can run the same operation with any variables and no `Mcp-Param-*` header.
 
-Don't annotate an operation whose name matches a tool in an [MCP App](/apollo-mcp-server/mcp-apps). The server checks app-mode calls to that tool against the operation's annotation, so they fail with `-32020`. The server logs a warning at startup when this happens.
+Don't annotate an operation whose name matches a tool in an [MCP App](/apollo-mcp-server/mcp-apps). The server checks calls to that tool on a `?app=` connection against the operation's annotation, so they fail with `-32020`. The server logs a warning at startup when this happens. A tool listed under [`apps.expose_without_app_param`](/apollo-mcp-server/mcp-apps-reference#expose-app-tools-without-the-app-parameter) is the exception: it replaces the operation, so the server doesn't check its calls for the header.
 
 </Caution>
 
