@@ -21,8 +21,8 @@ apollo-mcp-rhai = { path = "crates/apollo-mcp-rhai", version = "=2.3.1" }
 apollo-schema-index = { path = "crates/apollo-schema-index", version = "=2.3.1" }
 apollo-compiler = "=2.0.0-beta.1"
 apollo-federation = "2.12.0"
-futures = { version = "0.3.31", features = ["thread-pool"] }
-insta = { version = "1.43.1", features = [
+futures = { version = "0.3.34", features = ["thread-pool"] }
+insta = { version = "1.49.0", features = [
   "json",
   "redactions",
   "yaml",
@@ -33,18 +33,18 @@ rmcp = { version = "3.12.1", features = [
   "transport-io",
   "transport-streamable-http-server",
 ] }
-reqwest = { version = "0.13.0", default-features = false, features = [
+reqwest = { version = "0.13.5", default-features = false, features = [
   "gzip",
   "json",
   "native-tls-vendored",
 ] }
-rstest = "0.25.0"
+rstest = "0.29.1"
 secrecy = { version = "0.10.3", features = ["serde"] }
-serde = { version = "1.0.219", features = ["derive"] }
-serde_json = "1.0.140"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
 tempfile = "3"
-thiserror = "2.0.12"
-tokio = { version = "1.45.0", features = [
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = [
   "fs",
   "io-std",
   "macros",
@@ -56,10 +56,10 @@ tokio = { version = "1.45.0", features = [
   "time",
 ] }
 tokio-stream = "0.1"
-tracing = "0.1.41"
-tracing-core = "0.1.33"
-tracing-subscriber = { version = "0.3.19", features = ["json"] }
-url = { version = "2.4", features = ["serde"] }
+tracing = "0.1.44"
+tracing-core = "0.1.36"
+tracing-subscriber = { version = "0.3.23", features = ["json"] }
+url = { version = "2.5", features = ["serde"] }
 
 [workspace.metadata]
 crane.name = "apollo-mcp"
