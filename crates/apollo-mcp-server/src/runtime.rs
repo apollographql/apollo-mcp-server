@@ -521,6 +521,7 @@ mod test {
                 introspection: Introspection {
                     execute: ExecuteConfig {
                         enabled: false,
+                        split: false,
                         hint: None,
                     },
                     introspect: IntrospectConfig {

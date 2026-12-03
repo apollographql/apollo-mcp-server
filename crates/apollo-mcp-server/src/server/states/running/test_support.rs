@@ -72,6 +72,7 @@ pub(in crate::server::states) fn create_test_running() -> Running {
         forward_headers: vec![],
         endpoint: url::Url::parse("http://localhost:4000").unwrap(),
         execute_tool: None,
+        split_execute_tools: Vec::new(),
         introspect_tool: None,
         search_tool: None,
         explorer_tool: None,

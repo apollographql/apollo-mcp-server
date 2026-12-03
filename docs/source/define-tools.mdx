@@ -692,6 +692,26 @@ Limit `execute` and mutation access to use-cases that need dynamic operations, a
 
 </Caution>
 
+### Separate tools for reads and writes
+
+`execute` runs both queries and mutations, so an MCP client can't tell a read from a write by the tool alone. Some clients and app directories need that distinction. For example, a client might approve reads automatically but ask the user before each write. Set `introspection.execute.split` to expose two tools in place of `execute`:
+
+- `execute_query` runs queries only. It's annotated as read-only.
+- `execute_mutation` runs mutations only. It's annotated as destructive. The server lists it only when [`mutation_mode`](/apollo-mcp-server/config-file#mutation-modes) is `all`.
+
+```yaml title="Example config with separate execute tools"
+introspection:
+  execute:
+    enabled: true
+    split: true
+overrides:
+  mutation_mode: all
+```
+
+[MCP Apps](/apollo-mcp-server/mcp-apps) call `execute` by name from their UI, so the server keeps `execute` when apps are configured. It marks the tool as visible to apps only, so the model sees just the split tools. Without apps, the server doesn't expose `execute` at all.
+
+`overrides.required_scopes` matches tool names exactly, so list `execute_query` and `execute_mutation` separately. This lets reads and writes require different scopes. A `required_scopes` entry for `execute` doesn't cover the split tools.
+
 ### Minification
 
 Both the `introspect` and `search` tools support minification of their results through the `minify` option. These options help optimize context window usage for AI models.

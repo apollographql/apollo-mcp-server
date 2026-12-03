@@ -78,6 +78,9 @@ pub(super) struct Running {
     pub(super) forward_headers: ForwardHeaders,
     pub(super) endpoint: Url,
     pub(super) execute_tool: Option<Execute>,
+    /// `execute_query` and `execute_mutation`, which replace `execute` for the model when
+    /// `introspection.execute.split` is set. `execute_tool` then serves only MCP Apps.
+    pub(super) split_execute_tools: Vec<Execute>,
     pub(super) introspect_tool: Option<Introspect>,
     pub(super) search_tool: Option<Search>,
     pub(super) explorer_tool: Option<Explorer>,
@@ -139,10 +142,17 @@ impl Running {
             INTROSPECT_TOOL_NAME => self.introspect_tool.is_some(),
             SEARCH_TOOL_NAME => self.search_tool.is_some(),
             EXPLORER_TOOL_NAME => self.explorer_tool.is_some(),
-            EXECUTE_TOOL_NAME => self.execute_tool.is_some(),
             VALIDATE_TOOL_NAME => self.validate_tool.is_some(),
-            _ => false,
+            _ => self.execute_tool_named(name).is_some(),
         }
+    }
+
+    /// The enabled ad hoc execute tool named `name`: `execute`, `execute_query` or `execute_mutation`.
+    fn execute_tool_named(&self, name: &str) -> Option<&Execute> {
+        self.execute_tool
+            .iter()
+            .chain(&self.split_execute_tools)
+            .find(|execute| execute.tool.name == name)
     }
 
     fn exported_apps(&self) -> impl Iterator<Item = &crate::apps::App> {
@@ -374,10 +384,25 @@ impl Running {
             // Stable ordering supports client tool-list caches and LLM prompt cache reuse.
             operation_tools.sort_by(|a, b| a.name.cmp(&b.name));
 
+            // When split, `execute` stays only for apps exposed here, and the model shouldn't see it.
+            let split = !self.split_execute_tools.is_empty();
+            let execute_tool = self
+                .execute_tool
+                .iter()
+                .filter(|_| !split || !self.exports.is_empty())
+                .map(|e| {
+                    if split {
+                        make_tool_private(e.tool.clone())
+                    } else {
+                        e.tool.clone()
+                    }
+                });
+
             ListToolsResult::with_all_items(
                 operation_tools
                     .into_iter()
-                    .chain(self.execute_tool.as_ref().iter().map(|e| e.tool.clone()))
+                    .chain(execute_tool)
+                    .chain(self.split_execute_tools.iter().map(|e| e.tool.clone()))
                     .chain(self.introspect_tool.as_ref().iter().map(|e| e.tool.clone()))
                     .chain(self.search_tool.as_ref().iter().map(|e| e.tool.clone()))
                     .chain(self.explorer_tool.as_ref().iter().map(|e| e.tool.clone()))
@@ -413,7 +438,7 @@ impl Running {
         {
             return false;
         }
-        if name == EXECUTE_TOOL_NAME && self.execute_tool.is_some() {
+        if self.execute_tool_named(name).is_some() {
             return true;
         }
         if let Some(app_name) = self.target_app(extensions, name) {
@@ -470,9 +495,7 @@ impl Running {
                     "Invalid input: {e}"
                 ))])),
             }
-        } else if tool_name == EXECUTE_TOOL_NAME
-            && let Some(execute_tool) = &self.execute_tool
-        {
+        } else if let Some(execute_tool) = self.execute_tool_named(&tool_name) {
             let headers = if let Some(axum_parts) = axum_parts {
                 build_request_headers(
                     &self.headers,
@@ -1868,6 +1891,7 @@ mod tests {
             forward_headers: vec![],
             endpoint: "http://localhost:4000".parse().unwrap(),
             execute_tool: None,
+            split_execute_tools: Vec::new(),
             introspect_tool: None,
             search_tool: None,
             explorer_tool: None,
@@ -3698,6 +3722,94 @@ mod tests {
             );
         }
 
+        fn split_execute(running: &mut Running) {
+            running.execute_tool = Some(Execute::new(MutationMode::All, None));
+            running.split_execute_tools = vec![Execute::query(None), Execute::mutation(None)];
+        }
+
+        /// The listed `execute` tools, each with whether the model can see it.
+        async fn listed_execute_tools(running: &Running, uri: &str) -> Vec<(String, bool)> {
+            let response = super::super::integration_tests::stateless_request_at_uri(
+                running.clone(),
+                "2025-11-25",
+                "tools/list",
+                serde_json::json!({}),
+                uri,
+            )
+            .await;
+            response["result"]["tools"]
+                .as_array()
+                .expect("tools/list must return tools")
+                .iter()
+                .filter(|tool| tool["name"].as_str().unwrap().starts_with("execute"))
+                .map(|tool| {
+                    let app_only = tool["_meta"]["ui"]["visibility"] == serde_json::json!(["app"]);
+                    (tool["name"].as_str().unwrap().to_owned(), !app_only)
+                })
+                .collect()
+        }
+
+        #[rstest::rstest]
+        #[case::shared_with_exports(true, "/mcp", &[("execute", false), ("execute_query", true), ("execute_mutation", true)])]
+        #[case::shared_without_exports(false, "/mcp", &[("execute_query", true), ("execute_mutation", true)])]
+        #[case::app_param(false, "/mcp?app=MyApp", &[("execute", false)])]
+        #[tokio::test]
+        async fn split_execute_hides_execute_from_the_model(
+            #[case] exports: bool,
+            #[case] uri: &str,
+            #[case] expected: &[(&str, bool)],
+        ) {
+            let mut running = running_with_shared_exports();
+            if !exports {
+                running.exports = Default::default();
+            }
+            split_execute(&mut running);
+
+            let expected: Vec<_> = expected
+                .iter()
+                .map(|(name, model_visible)| (name.to_string(), *model_visible))
+                .collect();
+            assert_eq!(listed_execute_tools(&running, uri).await, expected);
+        }
+
+        #[rstest::rstest]
+        #[case::query_tool_runs_query("execute_query", "query Ping { __typename }", true)]
+        #[case::query_tool_rejects_mutation("execute_query", "mutation Ping { __typename }", false)]
+        #[case::mutation_tool_runs_mutation(
+            "execute_mutation",
+            "mutation Ping { __typename }",
+            true
+        )]
+        #[case::mutation_tool_rejects_query("execute_mutation", "query Ping { __typename }", false)]
+        #[tokio::test]
+        async fn split_execute_tools_run_their_operation_type(
+            #[case] tool: &str,
+            #[case] query: &str,
+            #[case] runs: bool,
+        ) {
+            let mut running = running_with_shared_exports();
+            split_execute(&mut running);
+            let mut upstream = mockito::Server::new_async().await;
+            running.endpoint = upstream.url().parse().unwrap();
+            let upstream = upstream
+                .mock("POST", "/")
+                .with_header("content-type", "application/json")
+                .with_body(r#"{"data":{"__typename":"Query"}}"#)
+                .expect(usize::from(runs))
+                .create_async()
+                .await;
+
+            let response = shared_request(
+                &running,
+                "tools/call",
+                serde_json::json!({"name": tool, "arguments": {"query": query}}),
+            )
+            .await;
+
+            assert_eq!(response["result"]["isError"], serde_json::json!(!runs));
+            upstream.assert_async().await;
+        }
+
         #[tokio::test]
         async fn shared_endpoint_serves_only_selected_app_resources() {
             let running = running_with_shared_exports();
@@ -4874,6 +4986,7 @@ mod integration_tests {
                 forward_headers: vec![],
                 endpoint: url::Url::parse("http://localhost:4000").unwrap(),
                 execute_tool: None,
+                split_execute_tools: Vec::new(),
                 introspect_tool: None,
                 search_tool: None,
                 explorer_tool: None,
@@ -5400,6 +5513,7 @@ mod integration_tests {
                 forward_headers: vec![],
                 endpoint,
                 execute_tool: None,
+                split_execute_tools: Vec::new(),
                 introspect_tool: None,
                 search_tool: None,
                 explorer_tool: None,
@@ -6386,6 +6500,7 @@ mod integration_tests {
                 forward_headers: vec![],
                 endpoint: url::Url::parse("http://localhost:4000").unwrap(),
                 execute_tool: None,
+                split_execute_tools: Vec::new(),
                 introspect_tool: None,
                 search_tool: None,
                 explorer_tool: None,
@@ -6574,6 +6689,7 @@ mod integration_tests {
                 forward_headers: vec![],
                 endpoint: url::Url::parse("http://localhost:4000").unwrap(),
                 execute_tool: None,
+                split_execute_tools: Vec::new(),
                 introspect_tool: None,
                 search_tool: None,
                 explorer_tool: None,

@@ -71,13 +71,6 @@ impl Starting {
         );
         warn_unmatched_operations(&self.config.param_headers, &operations);
 
-        let execute_tool = self.config.execute_introspection.then(|| {
-            Execute::new(
-                self.config.mutation_mode,
-                self.config.execute_tool_hint.as_deref(),
-            )
-        });
-
         let root_query_type = self
             .config
             .introspect_introspection
@@ -112,6 +105,13 @@ impl Starting {
             self.config.enable_output_schema,
         )
         .map_err(ServerError::Apps)?;
+        let (execute_tool, split_execute_tools) = execute_tools(
+            self.config.execute_introspection,
+            self.config.split_execute,
+            self.config.mutation_mode,
+            self.config.execute_tool_hint.as_deref(),
+            !apps.is_empty(),
+        );
         let prompts = crate::prompts::load_from_path(&self.config.prompts_dir)
             .map_err(ServerError::Prompts)?;
         let schema = Arc::new(RwLock::new(self.schema));
@@ -178,6 +178,7 @@ impl Starting {
             forward_headers: self.config.forward_headers.clone(),
             endpoint: self.config.endpoint,
             execute_tool,
+            split_execute_tools,
             introspect_tool,
             search_tool,
             explorer_tool,
@@ -349,6 +350,30 @@ impl Ready {
 ///
 /// Routes added after this call — the health check — stay untraced on purpose,
 /// so probes don't show up as service entry points.
+/// Builds the `execute` tool and, when `split` is set, the tools that replace it for the model.
+///
+/// In split mode, `execute` exists only for MCP Apps, which call it by name from their UI.
+fn execute_tools(
+    enabled: bool,
+    split: bool,
+    mutation_mode: MutationMode,
+    hint: Option<&str>,
+    has_apps: bool,
+) -> (Option<Execute>, Vec<Execute>) {
+    if !enabled {
+        return (None, Vec::new());
+    }
+    if !split {
+        return (Some(Execute::new(mutation_mode, hint)), Vec::new());
+    }
+    let execute = has_apps.then(|| Execute::new(mutation_mode, hint));
+    let mut split_tools = vec![Execute::query(hint)];
+    if mutation_mode == MutationMode::All {
+        split_tools.push(Execute::mutation(hint));
+    }
+    (execute, split_tools)
+}
+
 pub(super) fn with_telemetry_layers(router: axum::Router) -> axum::Router {
     router
         .layer(HttpMetricsLayerBuilder::new().build())
@@ -594,6 +619,7 @@ mod tests {
             endpoint: Url::parse("http://localhost:4000").expect("valid url"),
             mutation_mode: MutationMode::All,
             execute_introspection: true,
+            split_execute: false,
             headers: HeaderMap::new(),
             forward_headers: vec![],
             validate_introspection: true,
@@ -1112,5 +1138,48 @@ mod tests {
         server.await.unwrap().unwrap();
 
         (status, body)
+    }
+
+    mod execute_tools {
+        use super::super::execute_tools;
+        use crate::operations::MutationMode;
+        use rstest::rstest;
+
+        fn names(
+            (execute, split): (
+                Option<crate::introspection::tools::execute::Execute>,
+                Vec<crate::introspection::tools::execute::Execute>,
+            ),
+        ) -> (Option<String>, Vec<String>) {
+            (
+                execute.map(|e| e.tool.name.to_string()),
+                split.into_iter().map(|e| e.tool.name.to_string()).collect(),
+            )
+        }
+
+        #[rstest]
+        #[case::disabled(false, false, MutationMode::All, true, None, &[])]
+        #[case::disabled_ignores_split(false, true, MutationMode::All, true, None, &[])]
+        #[case::single(true, false, MutationMode::All, false, Some("execute"), &[])]
+        #[case::split_reads_only(true, true, MutationMode::None, false, None, &["execute_query"])]
+        #[case::split_explicit_mutations(true, true, MutationMode::Explicit, false, None, &["execute_query"])]
+        #[case::split_with_mutations(true, true, MutationMode::All, false, None, &["execute_query", "execute_mutation"])]
+        #[case::split_keeps_execute_for_apps(true, true, MutationMode::All, true, Some("execute"), &["execute_query", "execute_mutation"])]
+        fn builds_the_configured_tools(
+            #[case] enabled: bool,
+            #[case] split: bool,
+            #[case] mutation_mode: MutationMode,
+            #[case] has_apps: bool,
+            #[case] execute: Option<&str>,
+            #[case] split_tools: &[&str],
+        ) {
+            assert_eq!(
+                names(execute_tools(enabled, split, mutation_mode, None, has_apps)),
+                (
+                    execute.map(String::from),
+                    split_tools.iter().map(|name| name.to_string()).collect()
+                )
+            );
+        }
     }
 }

@@ -221,7 +221,8 @@ These fields are under the top-level `introspection` key. Learn more about the M
 | :-------------------------- | :------- | :--------- | :-------------------------------------------------------------------- |
 | `execute`                   | `object` |            | Execution configuration for introspection                             |
 | `execute.enabled`           | `bool`   | `false`    | Expose the `execute` tool for ad hoc GraphQL operations                |
-| `execute.hint`              | `string` |            | Append custom instructions to the `execute` tool description          |
+| `execute.split`             | `bool`   | `false`    | Expose `execute_query` and `execute_mutation` in place of `execute`. [Learn more](/apollo-mcp-server/define-tools#separate-tools-for-reads-and-writes) |
+| `execute.hint`              | `string` |            | Append custom instructions to the `execute` tool descriptions         |
 | `introspect`                | `object` |            | Introspection configuration for allowing clients to run introspection |
 | `introspect.enabled`        | `bool`   | `false`    | Enable introspection requests                                         |
 | `introspect.minify`         | `bool`   | `false`    | Minify introspection results to reduce context window usage           |
@@ -376,7 +377,7 @@ These fields are under the top-level `overrides` key.
 | `explicit` | Exposed            | Exposed              | Allowed                          | Rejected                           |
 | `all`      | Exposed            | Exposed              | Allowed                          | Allowed                            |
 
-The ad hoc columns apply only when `introspection.execute.enabled` is `true`. The server never exposes subscriptions as predefined tools and `execute` rejects them in every mode.
+The ad hoc columns apply only when `introspection.execute.enabled` is `true`. With `introspection.execute.split`, ad hoc queries go through `execute_query`, and ad hoc mutations go through `execute_mutation`, which the server lists only in `all` mode. The server never exposes subscriptions as predefined tools and every execute tool rejects them in every mode.
 
 <Caution>
 

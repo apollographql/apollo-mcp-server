@@ -162,6 +162,7 @@ fn build_server(config_path: Option<&std::path::Path>) -> anyhow::Result<Server>
         .headers(config.headers)
         .forward_headers(config.forward_headers)
         .execute_introspection(config.introspection.execute.enabled)
+        .split_execute(config.introspection.execute.split)
         .validate_introspection(config.introspection.validate.enabled)
         .introspect_introspection(config.introspection.introspect.enabled)
         .introspect_minify(config.introspection.introspect.minify)
