@@ -996,19 +996,26 @@ mod tests {
                     "type": String("object"),
                     "properties": Object {
                         "data": Object {
-                            "type": String("object"),
-                            "properties": Object {
-                                "id": Object {
-                                    "anyOf": Array [
-                                        Object {
-                                            "type": String("string"),
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("object"),
+                                    "properties": Object {
+                                        "id": Object {
+                                            "anyOf": Array [
+                                                Object {
+                                                    "type": String("string"),
+                                                },
+                                                Object {
+                                                    "type": String("null"),
+                                                },
+                                            ],
                                         },
-                                        Object {
-                                            "type": String("null"),
-                                        },
-                                    ],
+                                    },
                                 },
-                            },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
                         },
                         "errors": Object {
                             "type": String("array"),
@@ -1381,19 +1388,26 @@ mod tests {
                     "type": String("object"),
                     "properties": Object {
                         "data": Object {
-                            "type": String("object"),
-                            "properties": Object {
-                                "id": Object {
-                                    "anyOf": Array [
-                                        Object {
-                                            "type": String("string"),
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("object"),
+                                    "properties": Object {
+                                        "id": Object {
+                                            "anyOf": Array [
+                                                Object {
+                                                    "type": String("string"),
+                                                },
+                                                Object {
+                                                    "type": String("null"),
+                                                },
+                                            ],
                                         },
-                                        Object {
-                                            "type": String("null"),
-                                        },
-                                    ],
+                                    },
                                 },
-                            },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
                         },
                         "errors": Object {
                             "type": String("array"),
@@ -1537,19 +1551,26 @@ mod tests {
                     "type": String("object"),
                     "properties": Object {
                         "data": Object {
-                            "type": String("object"),
-                            "properties": Object {
-                                "id": Object {
-                                    "anyOf": Array [
-                                        Object {
-                                            "type": String("string"),
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("object"),
+                                    "properties": Object {
+                                        "id": Object {
+                                            "anyOf": Array [
+                                                Object {
+                                                    "type": String("string"),
+                                                },
+                                                Object {
+                                                    "type": String("null"),
+                                                },
+                                            ],
                                         },
-                                        Object {
-                                            "type": String("null"),
-                                        },
-                                    ],
+                                    },
                                 },
-                            },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
                         },
                         "errors": Object {
                             "type": String("array"),
@@ -1696,19 +1717,26 @@ mod tests {
                     "type": String("object"),
                     "properties": Object {
                         "data": Object {
-                            "type": String("object"),
-                            "properties": Object {
-                                "id": Object {
-                                    "anyOf": Array [
-                                        Object {
-                                            "type": String("string"),
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("object"),
+                                    "properties": Object {
+                                        "id": Object {
+                                            "anyOf": Array [
+                                                Object {
+                                                    "type": String("string"),
+                                                },
+                                                Object {
+                                                    "type": String("null"),
+                                                },
+                                            ],
                                         },
-                                        Object {
-                                            "type": String("null"),
-                                        },
-                                    ],
+                                    },
                                 },
-                            },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
                         },
                         "errors": Object {
                             "type": String("array"),
@@ -1859,19 +1887,26 @@ mod tests {
                     "type": String("object"),
                     "properties": Object {
                         "data": Object {
-                            "type": String("object"),
-                            "properties": Object {
-                                "id": Object {
-                                    "anyOf": Array [
-                                        Object {
-                                            "type": String("string"),
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("object"),
+                                    "properties": Object {
+                                        "id": Object {
+                                            "anyOf": Array [
+                                                Object {
+                                                    "type": String("string"),
+                                                },
+                                                Object {
+                                                    "type": String("null"),
+                                                },
+                                            ],
                                         },
-                                        Object {
-                                            "type": String("null"),
-                                        },
-                                    ],
+                                    },
                                 },
-                            },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
                         },
                         "errors": Object {
                             "type": String("array"),
@@ -2026,19 +2061,26 @@ mod tests {
                     "type": String("object"),
                     "properties": Object {
                         "data": Object {
-                            "type": String("object"),
-                            "properties": Object {
-                                "id": Object {
-                                    "anyOf": Array [
-                                        Object {
-                                            "type": String("string"),
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("object"),
+                                    "properties": Object {
+                                        "id": Object {
+                                            "anyOf": Array [
+                                                Object {
+                                                    "type": String("string"),
+                                                },
+                                                Object {
+                                                    "type": String("null"),
+                                                },
+                                            ],
                                         },
-                                        Object {
-                                            "type": String("null"),
-                                        },
-                                    ],
+                                    },
                                 },
-                            },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
                         },
                         "errors": Object {
                             "type": String("array"),
@@ -2203,19 +2245,26 @@ mod tests {
                     "type": String("object"),
                     "properties": Object {
                         "data": Object {
-                            "type": String("object"),
-                            "properties": Object {
-                                "id": Object {
-                                    "anyOf": Array [
-                                        Object {
-                                            "type": String("string"),
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("object"),
+                                    "properties": Object {
+                                        "id": Object {
+                                            "anyOf": Array [
+                                                Object {
+                                                    "type": String("string"),
+                                                },
+                                                Object {
+                                                    "type": String("null"),
+                                                },
+                                            ],
                                         },
-                                        Object {
-                                            "type": String("null"),
-                                        },
-                                    ],
+                                    },
                                 },
-                            },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
                         },
                         "errors": Object {
                             "type": String("array"),
@@ -2403,19 +2452,26 @@ mod tests {
                     "type": String("object"),
                     "properties": Object {
                         "data": Object {
-                            "type": String("object"),
-                            "properties": Object {
-                                "id": Object {
-                                    "anyOf": Array [
-                                        Object {
-                                            "type": String("string"),
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("object"),
+                                    "properties": Object {
+                                        "id": Object {
+                                            "anyOf": Array [
+                                                Object {
+                                                    "type": String("string"),
+                                                },
+                                                Object {
+                                                    "type": String("null"),
+                                                },
+                                            ],
                                         },
-                                        Object {
-                                            "type": String("null"),
-                                        },
-                                    ],
+                                    },
                                 },
-                            },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
                         },
                         "errors": Object {
                             "type": String("array"),
@@ -2547,19 +2603,26 @@ mod tests {
                     "type": String("object"),
                     "properties": Object {
                         "data": Object {
-                            "type": String("object"),
-                            "properties": Object {
-                                "id": Object {
-                                    "anyOf": Array [
-                                        Object {
-                                            "type": String("string"),
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("object"),
+                                    "properties": Object {
+                                        "id": Object {
+                                            "anyOf": Array [
+                                                Object {
+                                                    "type": String("string"),
+                                                },
+                                                Object {
+                                                    "type": String("null"),
+                                                },
+                                            ],
                                         },
-                                        Object {
-                                            "type": String("null"),
-                                        },
-                                    ],
+                                    },
                                 },
-                            },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
                         },
                         "errors": Object {
                             "type": String("array"),
@@ -2816,19 +2879,26 @@ mod tests {
                     "type": String("object"),
                     "properties": Object {
                         "data": Object {
-                            "type": String("object"),
-                            "properties": Object {
-                                "id": Object {
-                                    "anyOf": Array [
-                                        Object {
-                                            "type": String("string"),
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("object"),
+                                    "properties": Object {
+                                        "id": Object {
+                                            "anyOf": Array [
+                                                Object {
+                                                    "type": String("string"),
+                                                },
+                                                Object {
+                                                    "type": String("null"),
+                                                },
+                                            ],
                                         },
-                                        Object {
-                                            "type": String("null"),
-                                        },
-                                    ],
+                                    },
                                 },
-                            },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
                         },
                         "errors": Object {
                             "type": String("array"),
@@ -2969,19 +3039,26 @@ mod tests {
                     "type": String("object"),
                     "properties": Object {
                         "data": Object {
-                            "type": String("object"),
-                            "properties": Object {
-                                "id": Object {
-                                    "anyOf": Array [
-                                        Object {
-                                            "type": String("string"),
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("object"),
+                                    "properties": Object {
+                                        "id": Object {
+                                            "anyOf": Array [
+                                                Object {
+                                                    "type": String("string"),
+                                                },
+                                                Object {
+                                                    "type": String("null"),
+                                                },
+                                            ],
                                         },
-                                        Object {
-                                            "type": String("null"),
-                                        },
-                                    ],
+                                    },
                                 },
-                            },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
                         },
                         "errors": Object {
                             "type": String("array"),
@@ -3126,19 +3203,26 @@ mod tests {
                     "type": String("object"),
                     "properties": Object {
                         "data": Object {
-                            "type": String("object"),
-                            "properties": Object {
-                                "id": Object {
-                                    "anyOf": Array [
-                                        Object {
-                                            "type": String("string"),
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("object"),
+                                    "properties": Object {
+                                        "id": Object {
+                                            "anyOf": Array [
+                                                Object {
+                                                    "type": String("string"),
+                                                },
+                                                Object {
+                                                    "type": String("null"),
+                                                },
+                                            ],
                                         },
-                                        Object {
-                                            "type": String("null"),
-                                        },
-                                    ],
+                                    },
                                 },
-                            },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
                         },
                         "errors": Object {
                             "type": String("array"),
@@ -3273,19 +3357,26 @@ mod tests {
                     "type": String("object"),
                     "properties": Object {
                         "data": Object {
-                            "type": String("object"),
-                            "properties": Object {
-                                "id": Object {
-                                    "anyOf": Array [
-                                        Object {
-                                            "type": String("string"),
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("object"),
+                                    "properties": Object {
+                                        "id": Object {
+                                            "anyOf": Array [
+                                                Object {
+                                                    "type": String("string"),
+                                                },
+                                                Object {
+                                                    "type": String("null"),
+                                                },
+                                            ],
                                         },
-                                        Object {
-                                            "type": String("null"),
-                                        },
-                                    ],
+                                    },
                                 },
-                            },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
                         },
                         "errors": Object {
                             "type": String("array"),
@@ -3844,20 +3935,27 @@ mod tests {
                     "type": String("object"),
                     "properties": Object {
                         "data": Object {
-                            "type": String("object"),
-                            "properties": Object {
-                                "field": Object {
-                                    "description": String("the Query.field field"),
-                                    "anyOf": Array [
-                                        Object {
-                                            "type": String("string"),
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("object"),
+                                    "properties": Object {
+                                        "field": Object {
+                                            "description": String("the Query.field field"),
+                                            "anyOf": Array [
+                                                Object {
+                                                    "type": String("string"),
+                                                },
+                                                Object {
+                                                    "type": String("null"),
+                                                },
+                                            ],
                                         },
-                                        Object {
-                                            "type": String("null"),
-                                        },
-                                    ],
+                                    },
                                 },
-                            },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
                         },
                         "errors": Object {
                             "type": String("array"),
@@ -3985,19 +4083,26 @@ mod tests {
                     "type": String("object"),
                     "properties": Object {
                         "data": Object {
-                            "type": String("object"),
-                            "properties": Object {
-                                "id": Object {
-                                    "anyOf": Array [
-                                        Object {
-                                            "type": String("string"),
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("object"),
+                                    "properties": Object {
+                                        "id": Object {
+                                            "anyOf": Array [
+                                                Object {
+                                                    "type": String("string"),
+                                                },
+                                                Object {
+                                                    "type": String("null"),
+                                                },
+                                            ],
                                         },
-                                        Object {
-                                            "type": String("null"),
-                                        },
-                                    ],
+                                    },
                                 },
-                            },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
                         },
                         "errors": Object {
                             "type": String("array"),
@@ -4756,19 +4861,26 @@ mod tests {
                     "type": String("object"),
                     "properties": Object {
                         "data": Object {
-                            "type": String("object"),
-                            "properties": Object {
-                                "id": Object {
-                                    "anyOf": Array [
-                                        Object {
-                                            "type": String("string"),
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("object"),
+                                    "properties": Object {
+                                        "id": Object {
+                                            "anyOf": Array [
+                                                Object {
+                                                    "type": String("string"),
+                                                },
+                                                Object {
+                                                    "type": String("null"),
+                                                },
+                                            ],
                                         },
-                                        Object {
-                                            "type": String("null"),
-                                        },
-                                    ],
+                                    },
                                 },
-                            },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
                         },
                         "errors": Object {
                             "type": String("array"),
@@ -4973,19 +5085,26 @@ mod tests {
                     "type": String("object"),
                     "properties": Object {
                         "data": Object {
-                            "type": String("object"),
-                            "properties": Object {
-                                "id": Object {
-                                    "anyOf": Array [
-                                        Object {
-                                            "type": String("string"),
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("object"),
+                                    "properties": Object {
+                                        "id": Object {
+                                            "anyOf": Array [
+                                                Object {
+                                                    "type": String("string"),
+                                                },
+                                                Object {
+                                                    "type": String("null"),
+                                                },
+                                            ],
                                         },
-                                        Object {
-                                            "type": String("null"),
-                                        },
-                                    ],
+                                    },
                                 },
-                            },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
                         },
                         "errors": Object {
                             "type": String("array"),
@@ -5194,19 +5313,26 @@ mod tests {
                         "type": String("object"),
                         "properties": Object {
                             "data": Object {
-                                "type": String("object"),
-                                "properties": Object {
-                                    "id": Object {
-                                        "anyOf": Array [
-                                            Object {
-                                                "type": String("string"),
+                                "anyOf": Array [
+                                    Object {
+                                        "type": String("object"),
+                                        "properties": Object {
+                                            "id": Object {
+                                                "anyOf": Array [
+                                                    Object {
+                                                        "type": String("string"),
+                                                    },
+                                                    Object {
+                                                        "type": String("null"),
+                                                    },
+                                                ],
                                             },
-                                            Object {
-                                                "type": String("null"),
-                                            },
-                                        ],
+                                        },
                                     },
-                                },
+                                    Object {
+                                        "type": String("null"),
+                                    },
+                                ],
                             },
                             "errors": Object {
                                 "type": String("array"),
@@ -5330,19 +5456,26 @@ mod tests {
                         "type": String("object"),
                         "properties": Object {
                             "data": Object {
-                                "type": String("object"),
-                                "properties": Object {
-                                    "id": Object {
-                                        "anyOf": Array [
-                                            Object {
-                                                "type": String("string"),
+                                "anyOf": Array [
+                                    Object {
+                                        "type": String("object"),
+                                        "properties": Object {
+                                            "id": Object {
+                                                "anyOf": Array [
+                                                    Object {
+                                                        "type": String("string"),
+                                                    },
+                                                    Object {
+                                                        "type": String("null"),
+                                                    },
+                                                ],
                                             },
-                                            Object {
-                                                "type": String("null"),
-                                            },
-                                        ],
+                                        },
                                     },
-                                },
+                                    Object {
+                                        "type": String("null"),
+                                    },
+                                ],
                             },
                             "errors": Object {
                                 "type": String("array"),
@@ -5466,19 +5599,26 @@ mod tests {
                     "type": String("object"),
                     "properties": Object {
                         "data": Object {
-                            "type": String("object"),
-                            "properties": Object {
-                                "id": Object {
-                                    "anyOf": Array [
-                                        Object {
-                                            "type": String("string"),
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("object"),
+                                    "properties": Object {
+                                        "id": Object {
+                                            "anyOf": Array [
+                                                Object {
+                                                    "type": String("string"),
+                                                },
+                                                Object {
+                                                    "type": String("null"),
+                                                },
+                                            ],
                                         },
-                                        Object {
-                                            "type": String("null"),
-                                        },
-                                    ],
+                                    },
                                 },
-                            },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
                         },
                         "errors": Object {
                             "type": String("array"),
