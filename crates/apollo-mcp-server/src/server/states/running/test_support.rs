@@ -88,6 +88,7 @@ pub(in crate::server::states) fn create_test_running() -> Running {
         descriptions: HashMap::new(),
         annotations: HashMap::new(),
         param_headers: HashMap::new(),
+        tool_icons: HashMap::new(),
         health_check: None,
         server_info: Default::default(),
         instructions: None,

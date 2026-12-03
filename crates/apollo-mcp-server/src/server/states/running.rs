@@ -16,7 +16,7 @@ use rmcp::ErrorData;
 use rmcp::model::CacheScope;
 use rmcp::model::{
     CallToolResponse, ClientCapabilities, Extensions, GetPromptRequestParams, GetPromptResponse,
-    GetPromptResult, Implementation, ListPromptsResult, ListResourceTemplatesResult,
+    GetPromptResult, Icon, Implementation, ListPromptsResult, ListResourceTemplatesResult,
     ListResourcesResult, PromptMessage, PromptsCapability, ReadResourceResponse,
     ReadResourceResult, ResourcesCapability, Role, SubscriptionFilter, Tool, ToolsCapability,
 };
@@ -47,7 +47,7 @@ use crate::generated::telemetry::{TelemetryAttribute, TelemetryMetric};
 use crate::meter;
 use crate::operations::{execute_operation, find_and_execute_operation, warn_unmatched_operations};
 use crate::server::states::telemetry::{get_parent_span, with_request_context};
-use crate::server_info::ServerInfoConfig;
+use crate::server_info::{IconConfig, ServerInfoConfig};
 use crate::{
     caching::Caching,
     custom_scalar_map::CustomScalarMap,
@@ -96,6 +96,7 @@ pub(super) struct Running {
     pub(super) descriptions: HashMap<String, String>,
     pub(super) annotations: HashMap<String, AnnotationOverrides>,
     pub(super) param_headers: HashMap<String, ParamHeaders>,
+    pub(super) tool_icons: HashMap<String, Vec<IconConfig>>,
     pub(super) health_check: Option<HealthCheck>,
     pub(super) server_info: ServerInfoConfig,
     /// MCP initialize-response instructions (optional).
@@ -390,6 +391,14 @@ impl Running {
             for tool in &mut result.tools {
                 tool.output_schema = None;
             }
+        }
+
+        for tool in &mut result.tools {
+            tool.icons = self
+                .tool_icons
+                .get(tool.name.as_ref())
+                .filter(|icons| !icons.is_empty())
+                .map(|icons| icons.iter().map(Icon::from).collect());
         }
 
         Ok(self
@@ -1884,6 +1893,7 @@ mod tests {
             descriptions: HashMap::new(),
             annotations: HashMap::new(),
             param_headers: HashMap::new(),
+            tool_icons: HashMap::new(),
             health_check: None,
             server_info: ServerInfoConfig::default(),
             instructions: None,
@@ -2551,6 +2561,80 @@ mod tests {
 
             assert_eq!(updated_operations.len(), 1);
             assert_eq!(updated_operations.first().unwrap().as_ref().name, "Valid");
+        }
+
+        async fn list_tools_with_icons(
+            tool_icons: HashMap<String, Vec<IconConfig>>,
+        ) -> ListToolsResult {
+            let schema = Schema::parse("type Query { id: String }", "schema.graphql")
+                .unwrap()
+                .validate()
+                .unwrap();
+            let running = Running {
+                tool_icons,
+                ..test_running(Arc::new(RwLock::new(schema)))
+            };
+            running
+                .update_operations(vec![
+                    RawOperation::from(("query GetId { id }".to_string(), None)),
+                    RawOperation::from(("query GetOther { id }".to_string(), None)),
+                ])
+                .await;
+
+            running
+                .list_tools_impl(Extensions::new(), PeerContext::default())
+                .await
+                .unwrap()
+        }
+
+        fn icon_config(src: &str) -> IconConfig {
+            IconConfig {
+                src: src.to_string(),
+                mime_type: Some("image/png".to_string()),
+                sizes: Some(vec!["48x48".to_string()]),
+                theme: None,
+            }
+        }
+
+        fn tool_named<'a>(result: &'a ListToolsResult, name: &str) -> &'a Tool {
+            result.tools.iter().find(|tool| tool.name == name).unwrap()
+        }
+
+        #[tokio::test]
+        async fn list_tools_advertises_configured_icons_for_matching_tool() {
+            let result = list_tools_with_icons(HashMap::from([(
+                "GetId".to_string(),
+                vec![icon_config("https://example.com/get-id.png")],
+            )]))
+            .await;
+
+            assert_eq!(
+                tool_named(&result, "GetId").icons,
+                Some(vec![
+                    Icon::new("https://example.com/get-id.png")
+                        .with_mime_type("image/png")
+                        .with_sizes(vec!["48x48".to_string()])
+                ])
+            );
+        }
+
+        #[tokio::test]
+        async fn list_tools_omits_icons_for_tools_without_an_entry() {
+            let result = list_tools_with_icons(HashMap::from([(
+                "GetId".to_string(),
+                vec![icon_config("https://example.com/get-id.png")],
+            )]))
+            .await;
+
+            assert_eq!(tool_named(&result, "GetOther").icons, None);
+        }
+
+        #[tokio::test]
+        async fn list_tools_omits_icons_when_entry_is_empty() {
+            let result =
+                list_tools_with_icons(HashMap::from([("GetId".to_string(), vec![])])).await;
+
+            assert_eq!(tool_named(&result, "GetId").icons, None);
         }
 
         #[tokio::test]
@@ -4890,6 +4974,7 @@ mod integration_tests {
                 descriptions: HashMap::new(),
                 annotations: HashMap::new(),
                 param_headers: HashMap::new(),
+                tool_icons: HashMap::new(),
                 health_check: None,
                 server_info: Default::default(),
                 instructions: None,
@@ -5416,6 +5501,7 @@ mod integration_tests {
                 descriptions: HashMap::new(),
                 annotations: HashMap::new(),
                 param_headers: HashMap::new(),
+                tool_icons: HashMap::new(),
                 health_check: None,
                 server_info: Default::default(),
                 instructions: None,
@@ -6402,6 +6488,7 @@ mod integration_tests {
                 descriptions: HashMap::new(),
                 annotations: HashMap::new(),
                 param_headers: HashMap::new(),
+                tool_icons: HashMap::new(),
                 health_check: None,
                 server_info: Default::default(),
                 instructions: None,
@@ -6590,6 +6677,7 @@ mod integration_tests {
                 descriptions: HashMap::new(),
                 annotations: HashMap::new(),
                 param_headers: HashMap::new(),
+                tool_icons: HashMap::new(),
                 health_check: None,
                 server_info,
                 instructions: None,

@@ -565,6 +565,7 @@ mod test {
                     annotations: {},
                     required_scopes: {},
                     param_headers: {},
+                    icons: {},
                 },
                 prompts: PromptsConfig {
                     path: "prompts",
