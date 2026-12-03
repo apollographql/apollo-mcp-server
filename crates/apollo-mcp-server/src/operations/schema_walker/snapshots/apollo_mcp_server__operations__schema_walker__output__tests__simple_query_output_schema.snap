@@ -6,52 +6,59 @@ expression: "serde_json::to_string_pretty(&output_schema).unwrap()"
   "type": "object",
   "properties": {
     "data": {
-      "type": "object",
-      "properties": {
-        "user": {
-          "description": "Get a user by ID",
-          "anyOf": [
-            {
-              "type": "object",
-              "properties": {
-                "id": {
-                  "description": "The user's unique identifier",
-                  "oneOf": [
-                    {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "user": {
+              "description": "Get a user by ID",
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "description": "The user's unique identifier",
+                      "oneOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "integer"
+                        }
+                      ]
+                    },
+                    "name": {
+                      "description": "The user's display name",
                       "type": "string"
                     },
-                    {
-                      "type": "integer"
+                    "email": {
+                      "description": "The user's email address",
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
+                  },
+                  "required": [
+                    "id",
+                    "name"
                   ]
                 },
-                "name": {
-                  "description": "The user's display name",
-                  "type": "string"
-                },
-                "email": {
-                  "description": "The user's email address",
-                  "anyOf": [
-                    {
-                      "type": "string"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
+                {
+                  "type": "null"
                 }
-              },
-              "required": [
-                "id",
-                "name"
               ]
-            },
-            {
-              "type": "null"
             }
-          ]
+          }
+        },
+        {
+          "type": "null"
         }
-      }
+      ]
     },
     "errors": {
       "type": "array",

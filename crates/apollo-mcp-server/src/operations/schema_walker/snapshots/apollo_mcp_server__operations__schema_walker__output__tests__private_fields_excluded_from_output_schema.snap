@@ -6,38 +6,45 @@ expression: "serde_json::to_string_pretty(&output_schema).unwrap()"
   "type": "object",
   "properties": {
     "data": {
-      "type": "object",
-      "properties": {
-        "user": {
-          "anyOf": [
-            {
-              "type": "object",
-              "properties": {
-                "id": {
-                  "oneOf": [
-                    {
-                      "type": "string"
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "user": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "oneOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "integer"
+                        }
+                      ]
                     },
-                    {
-                      "type": "integer"
+                    "name": {
+                      "type": "string"
                     }
+                  },
+                  "required": [
+                    "id",
+                    "name"
                   ]
                 },
-                "name": {
-                  "type": "string"
+                {
+                  "type": "null"
                 }
-              },
-              "required": [
-                "id",
-                "name"
               ]
-            },
-            {
-              "type": "null"
             }
-          ]
+          }
+        },
+        {
+          "type": "null"
         }
-      }
+      ]
     },
     "errors": {
       "type": "array",
