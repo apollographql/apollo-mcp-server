@@ -1201,10 +1201,10 @@ impl ServerHandler for McpService {
         .await
     }
 
-    /// Lets rmcp check `Mcp-Param-*` headers. rmcp caches the answer per name for the
-    /// life of the service, so it's built from static config rather than the operations
-    /// that reloads change. Built-in tools have no annotations, and neither do exposed
-    /// app tools, which replace the operation of the same name on every connection.
+    /// Lets rmcp check `Mcp-Param-*` headers. The headers are configured per operation
+    /// name, so the answer comes from that config and holds across reloads that change
+    /// the operations. Built-in tools have no annotations, and neither do exposed app
+    /// tools, which replace the operation of the same name on every connection.
     fn get_tool(&self, name: &str) -> Option<Tool> {
         if self.application.is_builtin_tool(name) || self.application.exports.contains_key(name) {
             return None;

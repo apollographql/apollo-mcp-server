@@ -272,14 +272,14 @@ async fn base64_param_header_is_decoded_before_comparison() {
     assert_eq!(status, StatusCode::OK);
 }
 
-/// rmcp caches `get_tool` per name for the life of the service, so a call made before the
-/// operation loads must not leave the tool unchecked once a reload loads it.
+/// A call made before the operation loads must not leave the tool unchecked once a
+/// reload loads it.
 #[tokio::test]
 async fn operation_loaded_after_first_call_is_still_checked() {
     let running = running_with_param_header("http://localhost:4000".parse().unwrap()).await;
     let loaded = std::mem::take(&mut *running.operations.write().await);
     let _shutdown = running.cancellation_token.clone().drop_guard();
-    // One router, so rmcp's per-service cache sees both calls.
+    // One router, so both calls reach the same service.
     let router = router(&running);
     send_to(&router, tools_call("wf-1", Some("wf-1"))).await;
 
