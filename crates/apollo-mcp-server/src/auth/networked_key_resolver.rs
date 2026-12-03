@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use futures::FutureExt;
 use futures::future::{BoxFuture, Shared};
 use jsonwebtoken::jwk::KeyAlgorithm;
-use jwks::{Jwk, Jwks};
+use jwks::{Jwk, Jwks, JwksError};
 use serde::Deserialize;
 use tracing::{debug, error, info, trace, warn};
 use url::Url;
@@ -372,6 +372,15 @@ async fn discover_metadata(
 async fn fetch_jwks(client: &reqwest::Client, jwks_uri: &str, timeout: Duration) -> Option<Jwks> {
     match tokio::time::timeout(timeout, Jwks::from_jwks_url_with_client(client, jwks_uri)).await {
         Ok(Ok(jwks)) => Some(jwks),
+        // An issuer that publishes no signing keys has revoked them all, so the
+        // refresh succeeds with an empty set rather than keeping the old keys.
+        Ok(Err(JwksError::NoUsableKeys { unsupported })) => {
+            warn!(jwks_uri = %jwks_uri, unsupported = unsupported.len(), "JWKS has no usable signing keys");
+            Some(Jwks {
+                keys: HashMap::new(),
+                unsupported,
+            })
+        }
         Ok(Err(e)) => {
             warn!(jwks_uri = %jwks_uri, error = %e, "Failed to fetch JWKS");
             None
@@ -1116,11 +1125,19 @@ mod tests {
         assert!(entry.is_fresh(ttl));
     }
 
+    #[rstest]
+    #[case::rotated(format!(
+        r#"{{"keys":[{{"kty":"RSA","kid":"new-key","alg":"RS256","n":"{TEST_RSA_N}","e":"{TEST_RSA_E}"}}]}}"#
+    ))]
+    #[case::emptied(r#"{"keys":[]}"#.to_string())]
+    #[case::encryption_keys_only(format!(
+        r#"{{"keys":[{{"kty":"RSA","kid":"enc-key","use":"enc","alg":"RSA-OAEP","n":"{TEST_RSA_N}","e":"{TEST_RSA_E}"}}]}}"#
+    ))]
     #[tokio::test]
-    async fn successful_refresh_rejects_rotated_out_kid() {
+    async fn successful_refresh_rejects_rotated_out_kid(#[case] fresh_jwks_json: String) {
         // A successful refresh replaces the cached entry, so a kid rotated
         // out upstream must be rejected — the stale fallback must not
-        // resurrect it.
+        // resurrect it. A JWKS with no signing keys left revokes them all.
         let client = reqwest::Client::new();
 
         let stale_jwks_json = format!(
@@ -1137,10 +1154,6 @@ mod tests {
             r#"{{"issuer":"{}","jwks_uri":"{}/jwks","id_token_signing_alg_values_supported":["RS256"]}}"#,
             server.url(),
             server.url()
-        );
-        let fresh_jwks_json = format!(
-            r#"{{"keys":[{{"kty":"RSA","kid":"new-key","alg":"RS256","n":"{}","e":"{}"}}]}}"#,
-            TEST_RSA_N, TEST_RSA_E
         );
 
         let discovery_mock = server
