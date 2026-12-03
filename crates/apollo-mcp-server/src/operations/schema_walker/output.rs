@@ -49,11 +49,12 @@ pub fn selection_set_to_schema(
         false,
     );
 
-    // Wrap in standard GraphQL response envelope
+    // Wrap in standard GraphQL response envelope. `data` is null when an error
+    // propagates to the root.
     let mut response_schema = json_schema!({
         "type": "object",
         "properties": {
-            "data": schema,
+            "data": { "anyOf": [schema, { "type": "null" }] },
             "errors": {
                 "type": "array",
                 "items": {
@@ -1015,6 +1016,43 @@ mod tests {
         assert!(
             errors.is_empty(),
             "response must validate against the emitted output schema, got: {errors:#?}"
+        );
+    }
+
+    #[rstest]
+    #[case::null_data_on_root_error(json!({"data": null, "errors": [{"message": "boom"}]}), true)]
+    #[case::data_omitted_on_request_error(json!({"errors": [{"message": "boom"}]}), true)]
+    #[case::object_data(json!({"data": {"user": {"id": "1"}}}), true)]
+    #[case::object_data_missing_required_field(json!({"data": {}}), false)]
+    #[case::non_object_data(json!({"data": "oops"}), false)]
+    fn output_schema_envelope_data(#[case] response: Value, #[case] valid: bool) {
+        let schema = parse_schema(
+            r#"
+            type Query {
+                user: User!
+            }
+
+            type User {
+                id: ID!
+            }
+            "#,
+        );
+        let (_, selection_set) = parse_operation("query GetUser { user { id } }");
+
+        let output_schema: Value = selection_set_to_schema(
+            &selection_set,
+            schema.types.get("Query").unwrap(),
+            &schema,
+            None,
+            &HashMap::new(),
+            None,
+        )
+        .into();
+
+        assert_eq!(
+            jsonschema::is_valid(&output_schema, &response),
+            valid,
+            "schema = {output_schema}"
         );
     }
 

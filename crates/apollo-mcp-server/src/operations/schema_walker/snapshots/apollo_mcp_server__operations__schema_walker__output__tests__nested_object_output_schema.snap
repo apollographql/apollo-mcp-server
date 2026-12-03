@@ -6,56 +6,63 @@ expression: "serde_json::to_string_pretty(&output_schema).unwrap()"
   "type": "object",
   "properties": {
     "data": {
-      "type": "object",
-      "properties": {
-        "user": {
-          "anyOf": [
-            {
-              "type": "object",
-              "properties": {
-                "id": {
-                  "oneOf": [
-                    {
-                      "type": "string"
-                    },
-                    {
-                      "type": "integer"
-                    }
-                  ]
-                },
-                "profile": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "user": {
+              "anyOf": [
+                {
                   "type": "object",
                   "properties": {
-                    "bio": {
-                      "anyOf": [
+                    "id": {
+                      "oneOf": [
                         {
                           "type": "string"
                         },
                         {
-                          "type": "null"
+                          "type": "integer"
                         }
                       ]
                     },
-                    "avatar": {
-                      "type": "string"
+                    "profile": {
+                      "type": "object",
+                      "properties": {
+                        "bio": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "avatar": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "avatar"
+                      ]
                     }
                   },
                   "required": [
-                    "avatar"
+                    "id",
+                    "profile"
                   ]
+                },
+                {
+                  "type": "null"
                 }
-              },
-              "required": [
-                "id",
-                "profile"
               ]
-            },
-            {
-              "type": "null"
             }
-          ]
+          }
+        },
+        {
+          "type": "null"
         }
-      }
+      ]
     },
     "errors": {
       "type": "array",
