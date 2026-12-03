@@ -3714,7 +3714,9 @@ emyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=
 
         mod execute_tool {
             use super::*;
-            use crate::introspection::tools::execute::EXECUTE_TOOL_NAME;
+            use crate::introspection::tools::execute::{
+                EXECUTE_MUTATION_TOOL_NAME, EXECUTE_QUERY_TOOL_NAME, EXECUTE_TOOL_NAME,
+            };
             use rstest::rstest;
 
             fn execute_required() -> HashMap<String, OperationRequiredScopes> {
@@ -3726,6 +3728,14 @@ emyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=
             }
 
             async fn call_execute(
+                token_scope: &str,
+                required_scopes: HashMap<String, OperationRequiredScopes>,
+            ) -> StatusCode {
+                call_tool(EXECUTE_TOOL_NAME, token_scope, required_scopes).await
+            }
+
+            async fn call_tool(
+                tool: &str,
                 token_scope: &str,
                 required_scopes: HashMap<String, OperationRequiredScopes>,
             ) -> StatusCode {
@@ -3744,7 +3754,7 @@ emyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=
                     .uri("/mcp")
                     .header(AUTHORIZATION, format!("Bearer {}", issuer.token))
                     .header("content-type", "application/json")
-                    .body(tool_call_body(EXECUTE_TOOL_NAME))
+                    .body(tool_call_body(tool))
                     .unwrap();
                 app.oneshot(req).await.unwrap().status()
             }
@@ -3761,6 +3771,33 @@ emyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=
                     call_execute(token_scope, execute_required()).await,
                     expected
                 );
+            }
+
+            // Split tools are gated by their own names, so reads and writes can need different scopes.
+            #[rstest]
+            #[case::query_without_scope(EXECUTE_QUERY_TOOL_NAME, "read", StatusCode::OK)]
+            #[case::mutation_without_scope(
+                EXECUTE_MUTATION_TOOL_NAME,
+                "read",
+                StatusCode::FORBIDDEN
+            )]
+            #[case::mutation_with_scope(
+                EXECUTE_MUTATION_TOOL_NAME,
+                "read sensitive:write",
+                StatusCode::OK
+            )]
+            #[tokio::test]
+            async fn split_execute_tools_are_gated_by_their_own_keys(
+                #[case] tool: &str,
+                #[case] token_scope: &str,
+                #[case] expected: StatusCode,
+            ) {
+                let required = HashMap::from([(
+                    EXECUTE_MUTATION_TOOL_NAME.to_string(),
+                    OperationRequiredScopes::new(vec![vec!["sensitive:write".to_string()]])
+                        .expect("valid single-group requirement"),
+                )]);
+                assert_eq!(call_tool(tool, token_scope, required).await, expected);
             }
 
             #[tokio::test]

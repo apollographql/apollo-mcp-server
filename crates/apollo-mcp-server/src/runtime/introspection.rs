@@ -24,7 +24,10 @@ pub struct Introspection {
 pub struct ExecuteConfig {
     /// Enable introspection for execution
     pub enabled: bool,
-    /// Optional custom hint appended to the execute tool description
+    /// Expose `execute_query` and `execute_mutation` in place of `execute`, so clients can tell
+    /// reads from writes. `execute_mutation` is listed only when `mutation_mode` is `all`.
+    pub split: bool,
+    /// Optional custom hint appended to the execute tool descriptions
     pub hint: Option<String>,
 }
 
