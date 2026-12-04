@@ -20,7 +20,10 @@ use crate::{
     explorer::Explorer,
     health::HealthCheck,
     introspection::tools::{
-        execute::Execute, introspect::Introspect, search::Search, validate::Validate,
+        execute::{EXECUTE_TOOL_NAME, Execute},
+        introspect::Introspect,
+        search::Search,
+        validate::Validate,
     },
     operations::{MutationMode, RawOperation, warn_app_tool_collisions, warn_unmatched_operations},
     scope_requirements::OperationRequiredScopes,
@@ -111,6 +114,11 @@ impl Starting {
             self.config.mutation_mode,
             self.config.execute_tool_hint.as_deref(),
             !apps.is_empty(),
+        );
+        let required_scopes = execute_scopes(
+            self.config.required_scopes.clone(),
+            execute_tool.is_some(),
+            &split_execute_tools,
         );
         let prompts = crate::prompts::load_from_path(&self.config.prompts_dir)
             .map_err(ServerError::Prompts)?;
@@ -254,12 +262,7 @@ impl Starting {
                     service,
                     self.config.cors.clone(),
                 )
-                .with_auth(
-                    auth,
-                    self.config.required_scopes.clone(),
-                    stateful_mode,
-                    &trusted_proxies,
-                )?
+                .with_auth(auth, required_scopes, stateful_mode, &trusted_proxies)?
                 .with_cors()?
                 .with_telemetry(self.config.client_address, trusted_proxies)
                 .with_health(health_check.as_ref())?;
@@ -346,13 +349,10 @@ impl Ready {
     }
 }
 
-/// Wrap every route registered so far in the telemetry layers.
+/// Builds `execute` and the tools that each run one operation type.
 ///
-/// Routes added after this call — the health check — stay untraced on purpose,
-/// so probes don't show up as service entry points.
-/// Builds the `execute` tool and, when `split` is set, the tools that replace it for the model.
-///
-/// In split mode, `execute` exists only for MCP Apps, which call it by name from their UI.
+/// With `split`, the per-type tools replace `execute`. Without it, they exist only for MCP Apps,
+/// whose client library calls them by name.
 fn execute_tools(
     enabled: bool,
     split: bool,
@@ -363,17 +363,42 @@ fn execute_tools(
     if !enabled {
         return (None, Vec::new());
     }
-    if !split {
-        return (Some(Execute::new(mutation_mode, hint)), Vec::new());
-    }
-    let execute = has_apps.then(|| Execute::new(mutation_mode, hint));
     let mut split_tools = vec![Execute::query(hint)];
     if mutation_mode == MutationMode::All {
         split_tools.push(Execute::mutation(hint));
     }
-    (execute, split_tools)
+    if split {
+        return (None, split_tools);
+    }
+    let app_tools = if has_apps {
+        split_tools.into_iter().map(Execute::app_only).collect()
+    } else {
+        Vec::new()
+    };
+    (Some(Execute::new(mutation_mode, hint)), app_tools)
 }
 
+/// Gives the per-type tools the scopes of `execute` when they're served next to it, so they
+/// can't be used to call it without its scopes.
+fn execute_scopes(
+    mut required_scopes: HashMap<String, OperationRequiredScopes>,
+    has_execute: bool,
+    split_tools: &[Execute],
+) -> HashMap<String, OperationRequiredScopes> {
+    if has_execute && let Some(scopes) = required_scopes.get(EXECUTE_TOOL_NAME).cloned() {
+        for tool in split_tools {
+            required_scopes
+                .entry(tool.tool.name.to_string())
+                .or_insert_with(|| scopes.clone());
+        }
+    }
+    required_scopes
+}
+
+/// Wrap every route registered so far in the telemetry layers.
+///
+/// Routes added after this call — the health check — stay untraced on purpose,
+/// so probes don't show up as service entry points.
 pub(super) fn with_telemetry_layers(router: axum::Router) -> axum::Router {
     router
         .layer(HttpMetricsLayerBuilder::new().build())
@@ -1161,10 +1186,12 @@ mod tests {
         #[case::disabled(false, false, MutationMode::All, true, None, &[])]
         #[case::disabled_ignores_split(false, true, MutationMode::All, true, None, &[])]
         #[case::single(true, false, MutationMode::All, false, Some("execute"), &[])]
+        #[case::single_adds_split_tools_for_apps(true, false, MutationMode::All, true, Some("execute"), &["execute_query", "execute_mutation"])]
+        #[case::single_reads_only_for_apps(true, false, MutationMode::Explicit, true, Some("execute"), &["execute_query"])]
         #[case::split_reads_only(true, true, MutationMode::None, false, None, &["execute_query"])]
         #[case::split_explicit_mutations(true, true, MutationMode::Explicit, false, None, &["execute_query"])]
         #[case::split_with_mutations(true, true, MutationMode::All, false, None, &["execute_query", "execute_mutation"])]
-        #[case::split_keeps_execute_for_apps(true, true, MutationMode::All, true, Some("execute"), &["execute_query", "execute_mutation"])]
+        #[case::split_drops_execute_for_apps(true, true, MutationMode::All, true, None, &["execute_query", "execute_mutation"])]
         fn builds_the_configured_tools(
             #[case] enabled: bool,
             #[case] split: bool,
@@ -1180,6 +1207,53 @@ mod tests {
                     split_tools.iter().map(|name| name.to_string()).collect()
                 )
             );
+        }
+
+        #[rstest]
+        #[case::split_tools_are_listed_to_the_model(true, None)]
+        #[case::app_tools_are_hidden_from_the_model(false, Some(serde_json::json!({"visibility": ["app"]})))]
+        fn only_tools_added_for_apps_are_app_only(
+            #[case] split: bool,
+            #[case] ui: Option<serde_json::Value>,
+        ) {
+            let (_, tools) = execute_tools(true, split, MutationMode::All, None, true);
+
+            for tool in tools {
+                assert_eq!(tool.tool.meta.and_then(|meta| meta.get("ui").cloned()), ui);
+            }
+        }
+    }
+
+    mod execute_scopes {
+        use super::super::{execute_scopes, execute_tools};
+        use crate::operations::MutationMode;
+        use crate::scope_requirements::OperationRequiredScopes;
+        use rstest::rstest;
+        use std::collections::HashMap;
+
+        fn scopes(scope: &str) -> OperationRequiredScopes {
+            serde_json::from_value(serde_json::json!([scope])).unwrap()
+        }
+
+        #[rstest]
+        #[case::inherited_next_to_execute(false, &[], Some("write"))]
+        #[case::own_key_wins(false, &[("execute_query", "read")], Some("read"))]
+        #[case::not_inherited_when_split(true, &[], None)]
+        fn execute_query_scopes(
+            #[case] split: bool,
+            #[case] configured: &[(&str, &str)],
+            #[case] expected: Option<&str>,
+        ) {
+            let (execute, tools) = execute_tools(true, split, MutationMode::All, None, true);
+            let mut required: HashMap<_, _> = configured
+                .iter()
+                .map(|(tool, scope)| (tool.to_string(), scopes(scope)))
+                .collect();
+            required.insert("execute".to_string(), scopes("write"));
+
+            let required = execute_scopes(required, execute.is_some(), &tools);
+
+            assert_eq!(required.get("execute_query"), expected.map(scopes).as_ref());
         }
     }
 }

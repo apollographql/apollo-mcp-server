@@ -1,3 +1,4 @@
+use crate::apps::tool::make_tool_private;
 use crate::operations::private_fields::process_private_directives;
 use crate::operations::{MutationMode, operation_defs, operation_name};
 use crate::{
@@ -80,6 +81,12 @@ impl Execute {
             true,
             description_hint,
         )
+    }
+
+    /// Hides the tool from the model, so only MCP Apps can call it.
+    pub fn app_only(mut self) -> Self {
+        self.tool = make_tool_private(self.tool);
+        self
     }
 
     fn build(
