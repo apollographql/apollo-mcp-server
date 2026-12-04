@@ -1267,8 +1267,12 @@ mod tests {
             h.kid = Some(kid.to_string());
             h
         };
-        let token =
-            encode(&header, &claims, &EncodingKey::from_secret(secret)).expect("encode JWT");
+        let token = encode(
+            &header,
+            &claims,
+            &EncodingKey::from_secret(secret).expect("secret key"),
+        )
+        .expect("encode JWT");
 
         MockIssuer {
             server,
@@ -1528,8 +1532,12 @@ mod tests {
                 h.kid = Some(kid.to_string());
                 h
             };
-            let token =
-                encode(&header, &claims, &EncodingKey::from_secret(secret)).expect("encode JWT");
+            let token = encode(
+                &header,
+                &claims,
+                &EncodingKey::from_secret(secret).expect("secret key"),
+            )
+            .expect("encode JWT");
 
             let mut config = test_config();
             config.servers = vec![server.url()];
