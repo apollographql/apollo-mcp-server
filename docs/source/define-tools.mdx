@@ -708,9 +708,9 @@ overrides:
   mutation_mode: all
 ```
 
-[MCP Apps](/apollo-mcp-server/mcp-apps) call `execute` by name from their UI, so the server keeps `execute` when apps are configured. It marks the tool as visible to apps only, so the model sees just the split tools. Without apps, the server doesn't expose `execute` at all.
+`overrides.required_scopes` matches tool names exactly, so an entry for `execute` doesn't cover the split tools. List `execute_query` and `execute_mutation` separately, which also lets reads and writes require different scopes.
 
-`overrides.required_scopes` matches tool names exactly, so list `execute_query` and `execute_mutation` separately. This lets reads and writes require different scopes. A `required_scopes` entry for `execute` doesn't cover the split tools.
+If you use [MCP Apps](/apollo-mcp-server/mcp-apps), upgrade `@apollo/client-ai-apps` before you set `split`. Older versions run operations from the app UI through `execute`, which the server no longer exposes.
 
 ### Minification
 

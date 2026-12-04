@@ -56,7 +56,7 @@ use crate::{
     headers::{ForwardHeaders, build_request_headers},
     health::HealthCheck,
     introspection::tools::{
-        execute::{EXECUTE_TOOL_NAME, Execute},
+        execute::Execute,
         introspect::{INTROSPECT_TOOL_NAME, Introspect},
         search::{SEARCH_TOOL_NAME, Search},
         validate::{VALIDATE_TOOL_NAME, Validate},
@@ -78,8 +78,8 @@ pub(super) struct Running {
     pub(super) forward_headers: ForwardHeaders,
     pub(super) endpoint: Url,
     pub(super) execute_tool: Option<Execute>,
-    /// `execute_query` and `execute_mutation`, which replace `execute` for the model when
-    /// `introspection.execute.split` is set. `execute_tool` then serves only MCP Apps.
+    /// `execute_query` and `execute_mutation`. They replace `execute_tool` when
+    /// `introspection.execute.split` is set, and otherwise serve only MCP Apps.
     pub(super) split_execute_tools: Vec<Execute>,
     pub(super) introspect_tool: Option<Introspect>,
     pub(super) search_tool: Option<Search>,
@@ -349,7 +349,8 @@ impl Running {
                 Some(app) => ListToolsResult::with_all_items(
                     self.execute_tool
                         .iter()
-                        // The app can use execute, but the model should not see it.
+                        .chain(&self.split_execute_tools)
+                        // The app can use the execute tools, but the model should not see them.
                         .map(|e| make_tool_private(e.tool.clone()))
                         .chain(
                             app.tools
@@ -384,25 +385,19 @@ impl Running {
             // Stable ordering supports client tool-list caches and LLM prompt cache reuse.
             operation_tools.sort_by(|a, b| a.name.cmp(&b.name));
 
-            // When split, `execute` stays only for apps exposed here, and the model shouldn't see it.
-            let split = !self.split_execute_tools.is_empty();
-            let execute_tool = self
-                .execute_tool
+            // Next to `execute`, the split tools are app-only, so list them only for apps
+            // exposed here.
+            let split_execute_tools = self
+                .split_execute_tools
                 .iter()
-                .filter(|_| !split || !self.exports.is_empty())
-                .map(|e| {
-                    if split {
-                        make_tool_private(e.tool.clone())
-                    } else {
-                        e.tool.clone()
-                    }
-                });
+                .filter(|_| self.execute_tool.is_none() || !self.exports.is_empty())
+                .map(|e| e.tool.clone());
 
             ListToolsResult::with_all_items(
                 operation_tools
                     .into_iter()
-                    .chain(execute_tool)
-                    .chain(self.split_execute_tools.iter().map(|e| e.tool.clone()))
+                    .chain(self.execute_tool.as_ref().iter().map(|e| e.tool.clone()))
+                    .chain(split_execute_tools)
                     .chain(self.introspect_tool.as_ref().iter().map(|e| e.tool.clone()))
                     .chain(self.search_tool.as_ref().iter().map(|e| e.tool.clone()))
                     .chain(self.explorer_tool.as_ref().iter().map(|e| e.tool.clone()))
@@ -460,12 +455,10 @@ impl Running {
         let start = std::time::Instant::now();
         let tool_name = request.name;
         let app_param = self.target_app(extensions, &tool_name);
-        // MCP Apps read structured_content from their own tools and from `execute`,
+        // MCP Apps read structured_content from their own tools and from the execute tools,
         // which an app exposed without the app parameter calls on the shared endpoint.
         let serves_app = app_param.is_some()
-            || (tool_name == EXECUTE_TOOL_NAME
-                && self.execute_tool.is_some()
-                && !self.exports.is_empty());
+            || (self.execute_tool_named(&tool_name).is_some() && !self.exports.is_empty());
         let axum_parts = extensions.get::<axum::http::request::Parts>();
 
         let mut result = if tool_name == INTROSPECT_TOOL_NAME
@@ -3457,6 +3450,7 @@ mod tests {
         use rstest::rstest;
 
         use crate::apps::app::{AppResource, AppResourceSource};
+        use crate::introspection::tools::execute::EXECUTE_TOOL_NAME;
 
         use super::*;
 
@@ -3674,11 +3668,14 @@ mod tests {
         }
 
         #[rstest::rstest]
-        #[case::builtin_with_exports(true, true)]
-        #[case::builtin_without_exports(true, false)]
-        #[case::operation_named_execute(false, true)]
+        #[case::builtin_with_exports(EXECUTE_TOOL_NAME, true, true)]
+        #[case::builtin_without_exports(EXECUTE_TOOL_NAME, true, false)]
+        #[case::split_tool_with_exports("execute_query", true, true)]
+        #[case::split_tool_without_exports("execute_query", true, false)]
+        #[case::operation_named_execute(EXECUTE_TOOL_NAME, false, true)]
         #[tokio::test]
         async fn shared_endpoint_keeps_execute_structured_content_for_exposed_apps(
+            #[case] tool: &str,
             #[case] builtin: bool,
             #[case] exports: bool,
         ) {
@@ -3687,7 +3684,7 @@ mod tests {
                 running.exports = Default::default();
             }
             let arguments = if builtin {
-                running.execute_tool = Some(Execute::new(MutationMode::None, None));
+                app_only_split_execute(&mut running);
                 serde_json::json!({"query": "query Ping { __typename }"})
             } else {
                 running
@@ -3709,7 +3706,7 @@ mod tests {
                 &running,
                 "tools/call",
                 serde_json::json!({
-                    "name": EXECUTE_TOOL_NAME,
+                    "name": tool,
                     "arguments": arguments,
                 }),
             )
@@ -3723,8 +3720,16 @@ mod tests {
         }
 
         fn split_execute(running: &mut Running) {
-            running.execute_tool = Some(Execute::new(MutationMode::All, None));
+            running.execute_tool = None;
             running.split_execute_tools = vec![Execute::query(None), Execute::mutation(None)];
+        }
+
+        fn app_only_split_execute(running: &mut Running) {
+            running.execute_tool = Some(Execute::new(MutationMode::All, None));
+            running.split_execute_tools = vec![
+                Execute::query(None).app_only(),
+                Execute::mutation(None).app_only(),
+            ];
         }
 
         /// The listed `execute` tools, each with whether the model can see it.
@@ -3750,11 +3755,14 @@ mod tests {
         }
 
         #[rstest::rstest]
-        #[case::shared_with_exports(true, "/mcp", &[("execute", false), ("execute_query", true), ("execute_mutation", true)])]
-        #[case::shared_without_exports(false, "/mcp", &[("execute_query", true), ("execute_mutation", true)])]
-        #[case::app_param(false, "/mcp?app=MyApp", &[("execute", false)])]
+        #[case::split_shared(true, true, "/mcp", &[("execute_query", true), ("execute_mutation", true)])]
+        #[case::split_app_param(true, false, "/mcp?app=MyApp", &[("execute_query", false), ("execute_mutation", false)])]
+        #[case::single_shared_with_exports(false, true, "/mcp", &[("execute", true), ("execute_query", false), ("execute_mutation", false)])]
+        #[case::single_shared_without_exports(false, false, "/mcp", &[("execute", true)])]
+        #[case::single_app_param(false, false, "/mcp?app=MyApp", &[("execute", false), ("execute_query", false), ("execute_mutation", false)])]
         #[tokio::test]
-        async fn split_execute_hides_execute_from_the_model(
+        async fn execute_tools_are_listed_for_their_audience(
+            #[case] split: bool,
             #[case] exports: bool,
             #[case] uri: &str,
             #[case] expected: &[(&str, bool)],
@@ -3763,7 +3771,11 @@ mod tests {
             if !exports {
                 running.exports = Default::default();
             }
-            split_execute(&mut running);
+            if split {
+                split_execute(&mut running);
+            } else {
+                app_only_split_execute(&mut running);
+            }
 
             let expected: Vec<_> = expected
                 .iter()
