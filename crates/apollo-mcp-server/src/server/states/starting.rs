@@ -115,11 +115,8 @@ impl Starting {
             self.config.execute_tool_hint.as_deref(),
             !apps.is_empty(),
         );
-        let required_scopes = execute_scopes(
-            self.config.required_scopes.clone(),
-            execute_tool.is_some(),
-            &split_execute_tools,
-        );
+        let required_scopes =
+            execute_scopes(self.config.required_scopes.clone(), &split_execute_tools);
         let prompts = crate::prompts::load_from_path(&self.config.prompts_dir)
             .map_err(ServerError::Prompts)?;
         let schema = Arc::new(RwLock::new(self.schema));
@@ -378,14 +375,13 @@ fn execute_tools(
     (Some(Execute::new(mutation_mode, hint)), app_tools)
 }
 
-/// Gives the per-type tools the scopes of `execute` when they're served next to it, so they
-/// can't be used to call it without its scopes.
+/// Gives the per-type tools the scopes of `execute` unless they have their own, so scopes that
+/// gate `execute` keep gating ad hoc operations.
 fn execute_scopes(
     mut required_scopes: HashMap<String, OperationRequiredScopes>,
-    has_execute: bool,
     split_tools: &[Execute],
 ) -> HashMap<String, OperationRequiredScopes> {
-    if has_execute && let Some(scopes) = required_scopes.get(EXECUTE_TOOL_NAME).cloned() {
+    if let Some(scopes) = required_scopes.get(EXECUTE_TOOL_NAME).cloned() {
         for tool in split_tools {
             required_scopes
                 .entry(tool.tool.name.to_string())
@@ -1236,24 +1232,24 @@ mod tests {
         }
 
         #[rstest]
-        #[case::inherited_next_to_execute(false, &[], Some("write"))]
-        #[case::own_key_wins(false, &[("execute_query", "read")], Some("read"))]
-        #[case::not_inherited_when_split(true, &[], None)]
+        #[case::inherited_next_to_execute(false, &[], "write")]
+        #[case::inherited_when_split(true, &[], "write")]
+        #[case::own_key_wins(true, &[("execute_query", "read")], "read")]
         fn execute_query_scopes(
             #[case] split: bool,
             #[case] configured: &[(&str, &str)],
-            #[case] expected: Option<&str>,
+            #[case] expected: &str,
         ) {
-            let (execute, tools) = execute_tools(true, split, MutationMode::All, None, true);
+            let (_, tools) = execute_tools(true, split, MutationMode::All, None, true);
             let mut required: HashMap<_, _> = configured
                 .iter()
                 .map(|(tool, scope)| (tool.to_string(), scopes(scope)))
                 .collect();
             required.insert("execute".to_string(), scopes("write"));
 
-            let required = execute_scopes(required, execute.is_some(), &tools);
+            let required = execute_scopes(required, &tools);
 
-            assert_eq!(required.get("execute_query"), expected.map(scopes).as_ref());
+            assert_eq!(required.get("execute_query"), Some(&scopes(expected)));
         }
     }
 }

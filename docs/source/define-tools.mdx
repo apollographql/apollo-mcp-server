@@ -708,7 +708,9 @@ overrides:
   mutation_mode: all
 ```
 
-`overrides.required_scopes` matches tool names exactly, so an entry for `execute` doesn't cover the split tools. List `execute_query` and `execute_mutation` separately, which also lets reads and writes require different scopes.
+To require different scopes for reads and writes, list `execute_query` and `execute_mutation` under `overrides.required_scopes`. A split tool without its own entry requires the scopes of the `execute` entry, if there is one.
+
+[Rhai hooks](/apollo-mcp-server/rhai-lifecycle) receive the split tool's name in `ctx.tool_name`, so update any hook that checks for `execute`.
 
 If you use [MCP Apps](/apollo-mcp-server/mcp-apps), upgrade `@apollo/client-ai-apps` before you set `split`. Older versions run operations from the app UI through `execute`, which the server no longer exposes.
 
