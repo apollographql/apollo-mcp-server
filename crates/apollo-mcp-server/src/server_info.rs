@@ -27,8 +27,8 @@ pub struct ServerInfoConfig {
     pub icons: Vec<IconConfig>,
 }
 
-/// A single icon representing the server. Clients pick whichever entry best
-/// fits the surface they are rendering, so several may be supplied.
+/// A single icon representing the server or a tool. Clients pick whichever entry
+/// best fits the surface they are rendering, so several may be supplied.
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct IconConfig {

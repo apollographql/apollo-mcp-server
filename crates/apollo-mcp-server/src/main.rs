@@ -180,6 +180,7 @@ fn build_server(config_path: Option<&std::path::Path>) -> anyhow::Result<Server>
         .descriptions(config.overrides.descriptions)
         .annotations(config.overrides.annotations)
         .param_headers(config.overrides.param_headers)
+        .tool_icons(config.overrides.icons)
         .required_scopes(config.overrides.required_scopes)
         .disable_auth_token_passthrough(disable_auth_token_passthrough)
         .custom_scalar_map(

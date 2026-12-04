@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use apollo_mcp_server::operations::{AnnotationOverrides, MutationMode, ParamHeaders};
 use apollo_mcp_server::scope_requirements::OperationRequiredScopes;
+use apollo_mcp_server::server_info::IconConfig;
 use schemars::JsonSchema;
 use serde::Deserialize;
 
@@ -53,6 +54,10 @@ pub struct Overrides {
     /// request whose header doesn't match the body.
     #[serde(default)]
     pub param_headers: HashMap<String, ParamHeaders>,
+
+    /// Optional map from exact MCP tool name to the icons advertised for that tool in
+    /// `tools/list`. Unmatched entries are ignored.
+    pub icons: HashMap<String, Vec<IconConfig>>,
 }
 
 #[cfg(test)]
@@ -203,6 +208,30 @@ mod tests {
             Some("Create a new user account")
         );
         assert_eq!(create_user.read_only_hint, None);
+    }
+
+    #[test]
+    fn overrides_with_icons_parses() {
+        let json = serde_json::json!({
+            "icons": {
+                "GetAlerts": [
+                    { "src": "https://example.com/alerts.svg", "mime_type": "image/svg+xml" }
+                ]
+            }
+        });
+        let overrides: Overrides = serde_json::from_value(json).unwrap();
+
+        assert_eq!(
+            overrides.icons.get("GetAlerts").unwrap()[0].src,
+            "https://example.com/alerts.svg"
+        );
+    }
+
+    #[test]
+    fn overrides_with_icon_src_that_is_not_a_uri_rejects() {
+        let json = serde_json::json!({ "icons": { "GetAlerts": [{ "src": "alerts.svg" }] } });
+
+        assert!(serde_json::from_value::<Overrides>(json).is_err());
     }
 
     #[test]
