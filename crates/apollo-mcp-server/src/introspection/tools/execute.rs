@@ -1,9 +1,11 @@
+use crate::apps::tool::make_tool_private;
 use crate::operations::private_fields::process_private_directives;
 use crate::operations::{MutationMode, operation_defs, operation_name};
 use crate::{
     graphql::{self, OperationDetails, ValidationError},
     schema_from_type,
 };
+use apollo_compiler::ast::OperationType;
 use reqwest::header::{HeaderMap, HeaderValue};
 use rmcp::model::{Tool, ToolAnnotations};
 use rmcp::schemars::JsonSchema;
@@ -16,6 +18,19 @@ use super::description::append_description_hint;
 /// The name of the tool to execute an ad hoc GraphQL operation
 pub const EXECUTE_TOOL_NAME: &str = "execute";
 
+/// The name of the tool to execute an ad hoc GraphQL query when `execute` is split
+pub const EXECUTE_QUERY_TOOL_NAME: &str = "execute_query";
+
+/// The name of the tool to execute an ad hoc GraphQL mutation when `execute` is split
+pub const EXECUTE_MUTATION_TOOL_NAME: &str = "execute_mutation";
+
+const QUERIES_ONLY: &str =
+    "`execute_query` runs queries only. Run mutations with `execute_mutation`, if it's available.";
+const MUTATIONS_ONLY: &str =
+    "`execute_mutation` runs mutations only. Run queries with `execute_query`.";
+
+const USAGE: &str = "Use the `introspect` tool to get information about the GraphQL schema. Always use the schema to create operations - do not try arbitrary operations. If available, first use the `validate` tool to validate operations. DO NOT try to execute introspection queries.";
+
 /// Executes an ad hoc GraphQL operation against the configured endpoint.
 ///
 /// The tool parses one operation and enforces subscription and mutation-mode restrictions, but it
@@ -24,7 +39,10 @@ pub const EXECUTE_TOOL_NAME: &str = "execute";
 #[derive(Clone)]
 pub struct Execute {
     pub tool: Tool,
-    mutation_mode: MutationMode,
+    allows_queries: bool,
+    allows_mutations: bool,
+    /// What the caller is told when the tool doesn't run the operation's type.
+    rejection: &'static str,
 }
 
 /// Input for the execute tool.
@@ -39,24 +57,70 @@ pub struct Input {
 }
 
 impl Execute {
+    /// The `execute` tool, which runs queries, and mutations only in `MutationMode::All`.
     pub fn new(mutation_mode: MutationMode, description_hint: Option<&str>) -> Self {
-        let description = append_description_hint(
-            "Execute a GraphQL operation. Use the `introspect` tool to get information about the GraphQL schema. Always use the schema to create operations - do not try arbitrary operations. If available, first use the `validate` tool to validate operations. DO NOT try to execute introspection queries.",
+        Self::build(
+            EXECUTE_TOOL_NAME,
+            "Execute a GraphQL operation.",
+            true,
+            mutation_mode == MutationMode::All,
+            "Invalid operation type",
             description_hint,
-        );
-        // Ad hoc mutations are only allowed in MutationMode::All.
-        let permits_mutation = mutation_mode == MutationMode::All;
+        )
+    }
+
+    /// The `execute_query` tool, which runs queries only.
+    pub fn query(description_hint: Option<&str>) -> Self {
+        Self::build(
+            EXECUTE_QUERY_TOOL_NAME,
+            "Execute a GraphQL query. Mutations are not allowed.",
+            true,
+            false,
+            QUERIES_ONLY,
+            description_hint,
+        )
+    }
+
+    /// The `execute_mutation` tool, which runs mutations only. Create it only in `MutationMode::All`.
+    pub fn mutation(description_hint: Option<&str>) -> Self {
+        Self::build(
+            EXECUTE_MUTATION_TOOL_NAME,
+            "Execute a GraphQL mutation. Queries are not allowed.",
+            false,
+            true,
+            MUTATIONS_ONLY,
+            description_hint,
+        )
+    }
+
+    /// Hides the tool from the model, so only MCP Apps can call it.
+    pub fn app_only(mut self) -> Self {
+        self.tool = make_tool_private(self.tool);
+        self
+    }
+
+    fn build(
+        name: &'static str,
+        summary: &str,
+        allows_queries: bool,
+        allows_mutations: bool,
+        rejection: &'static str,
+        description_hint: Option<&str>,
+    ) -> Self {
+        let description =
+            append_description_hint(&format!("{summary} {USAGE}"), description_hint).into_owned();
         let annotations = ToolAnnotations::new()
-            .read_only(!permits_mutation)
-            .destructive(permits_mutation)
-            .idempotent(!permits_mutation)
+            .read_only(!allows_mutations)
+            .destructive(allows_mutations)
+            .idempotent(!allows_mutations)
             // Unlike the schema-only tools, this one calls the configured GraphQL endpoint.
             .open_world(true);
 
         Self {
-            mutation_mode,
-            tool: Tool::new(EXECUTE_TOOL_NAME, description, schema_from_type!(Input))
-                .annotate(annotations),
+            allows_queries,
+            allows_mutations,
+            rejection,
+            tool: Tool::new(name, description, schema_from_type!(Input)).annotate(annotations),
         }
     }
 }
@@ -67,9 +131,12 @@ impl graphql::Executable for Execute {
             .map_err(|e| ValidationError(format!("Invalid input: {e}")))?;
 
         let (_, operation_def, source_path) =
-            operation_defs(&input.query, self.mutation_mode == MutationMode::All, None)
+            operation_defs(&input.query, self.allows_mutations, None)
                 .map_err(|e| ValidationError(e.to_string()))?
-                .ok_or_else(|| ValidationError("Invalid operation type".into()))?;
+                .filter(|(_, def, _)| {
+                    self.allows_queries || def.operation_type != OperationType::Query
+                })
+                .ok_or_else(|| ValidationError(self.rejection.into()))?;
 
         let op_name = operation_name(&operation_def, source_path).ok();
 
@@ -109,7 +176,10 @@ impl graphql::Executable for Execute {
 #[cfg(test)]
 mod tests {
     use crate::graphql::{Executable, OperationDetails, ValidationError};
-    use crate::introspection::tools::execute::Execute;
+    use crate::introspection::tools::execute::{
+        EXECUTE_MUTATION_TOOL_NAME, EXECUTE_QUERY_TOOL_NAME, EXECUTE_TOOL_NAME, Execute,
+        MUTATIONS_ONLY, QUERIES_ONLY,
+    };
     use crate::operations::MutationMode;
     use rmcp::serde_json::{Value, json};
     use rstest::rstest;
@@ -307,5 +377,97 @@ mod tests {
                 Some(true)
             )
         );
+    }
+
+    #[rstest]
+    #[case::execute(Execute::new(MutationMode::All, None), EXECUTE_TOOL_NAME)]
+    #[case::execute_query(Execute::query(None), EXECUTE_QUERY_TOOL_NAME)]
+    #[case::execute_mutation(Execute::mutation(None), EXECUTE_MUTATION_TOOL_NAME)]
+    fn execute_tools_are_named(#[case] execute: Execute, #[case] name: &str) {
+        assert_eq!(execute.tool.name, name);
+    }
+
+    // Each split tool runs exactly one operation type; `execute` runs both in `MutationMode::All`.
+    #[rstest]
+    #[case::query_tool_runs_query(Execute::query(None), "query Q { id }", None)]
+    #[case::query_tool_rejects_mutation(
+        Execute::query(None),
+        "mutation M { id }",
+        Some(QUERIES_ONLY)
+    )]
+    #[case::mutation_tool_runs_mutation(Execute::mutation(None), "mutation M { id }", None)]
+    #[case::mutation_tool_rejects_query(
+        Execute::mutation(None),
+        "query Q { id }",
+        Some(MUTATIONS_ONLY)
+    )]
+    #[case::mutation_tool_rejects_anonymous_query(
+        Execute::mutation(None),
+        "{ id }",
+        Some(MUTATIONS_ONLY)
+    )]
+    #[case::query_tool_rejects_subscription(
+        Execute::query(None),
+        "subscription S { id }",
+        Some(QUERIES_ONLY)
+    )]
+    #[case::mutation_tool_rejects_subscription(
+        Execute::mutation(None),
+        "subscription S { id }",
+        Some(MUTATIONS_ONLY)
+    )]
+    fn split_execute_tools_accept_one_operation_type(
+        #[case] execute: Execute,
+        #[case] query: &str,
+        #[case] rejection: Option<&str>,
+    ) {
+        let result = Executable::operation(&execute, json!({ "query": query }));
+
+        assert_eq!(
+            result.err().map(|error| error.0),
+            rejection.map(String::from)
+        );
+    }
+
+    #[rstest]
+    #[case::execute_query(Execute::query(None), true)]
+    #[case::execute_mutation(Execute::mutation(None), false)]
+    fn split_execute_annotations_follow_operation_type(
+        #[case] execute: Execute,
+        #[case] read_only: bool,
+    ) {
+        let annotations = execute
+            .tool
+            .annotations
+            .expect("execute tools must expose annotations");
+
+        assert_eq!(
+            (
+                annotations.read_only_hint,
+                annotations.destructive_hint,
+                annotations.idempotent_hint,
+                annotations.open_world_hint,
+            ),
+            (
+                Some(read_only),
+                Some(!read_only),
+                Some(read_only),
+                Some(true)
+            )
+        );
+    }
+
+    #[test]
+    fn split_execute_tools_append_the_hint() {
+        for execute in [
+            Execute::query(Some("Use v2 fields")),
+            Execute::mutation(Some("Use v2 fields")),
+        ] {
+            let description = execute.tool.description.expect("description");
+            assert!(
+                description.ends_with("\nHint: Use v2 fields"),
+                "{description}"
+            );
+        }
     }
 }
