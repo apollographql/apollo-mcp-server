@@ -18,7 +18,6 @@ use crate::apps::{
     app::{AppResource, AppResourceSource, AppTool},
     manifest::AppLabels,
 };
-use crate::introspection::tools::execute::EXECUTE_TOOL_NAME;
 use crate::operations::{ParamHeaders, app_tool_collisions};
 
 const HEADER: &str = "Mcp-Param-Workflow-Handle";

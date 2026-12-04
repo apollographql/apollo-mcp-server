@@ -24,6 +24,11 @@ pub const EXECUTE_QUERY_TOOL_NAME: &str = "execute_query";
 /// The name of the tool to execute an ad hoc GraphQL mutation when `execute` is split
 pub const EXECUTE_MUTATION_TOOL_NAME: &str = "execute_mutation";
 
+const QUERIES_ONLY: &str =
+    "`execute_query` runs queries only. Run mutations with `execute_mutation`, if it's available.";
+const MUTATIONS_ONLY: &str =
+    "`execute_mutation` runs mutations only. Run queries with `execute_query`.";
+
 const USAGE: &str = "Use the `introspect` tool to get information about the GraphQL schema. Always use the schema to create operations - do not try arbitrary operations. If available, first use the `validate` tool to validate operations. DO NOT try to execute introspection queries.";
 
 /// Executes an ad hoc GraphQL operation against the configured endpoint.
@@ -36,6 +41,8 @@ pub struct Execute {
     pub tool: Tool,
     allows_queries: bool,
     allows_mutations: bool,
+    /// What the caller is told when the tool doesn't run the operation's type.
+    rejection: &'static str,
 }
 
 /// Input for the execute tool.
@@ -57,6 +64,7 @@ impl Execute {
             "Execute a GraphQL operation.",
             true,
             mutation_mode == MutationMode::All,
+            "Invalid operation type",
             description_hint,
         )
     }
@@ -68,6 +76,7 @@ impl Execute {
             "Execute a GraphQL query. Mutations are not allowed.",
             true,
             false,
+            QUERIES_ONLY,
             description_hint,
         )
     }
@@ -79,6 +88,7 @@ impl Execute {
             "Execute a GraphQL mutation. Queries are not allowed.",
             false,
             true,
+            MUTATIONS_ONLY,
             description_hint,
         )
     }
@@ -94,6 +104,7 @@ impl Execute {
         summary: &str,
         allows_queries: bool,
         allows_mutations: bool,
+        rejection: &'static str,
         description_hint: Option<&str>,
     ) -> Self {
         let description =
@@ -108,6 +119,7 @@ impl Execute {
         Self {
             allows_queries,
             allows_mutations,
+            rejection,
             tool: Tool::new(name, description, schema_from_type!(Input)).annotate(annotations),
         }
     }
@@ -124,7 +136,7 @@ impl graphql::Executable for Execute {
                 .filter(|(_, def, _)| {
                     self.allows_queries || def.operation_type != OperationType::Query
                 })
-                .ok_or_else(|| ValidationError("Invalid operation type".into()))?;
+                .ok_or_else(|| ValidationError(self.rejection.into()))?;
 
         let op_name = operation_name(&operation_def, source_path).ok();
 
@@ -166,6 +178,7 @@ mod tests {
     use crate::graphql::{Executable, OperationDetails, ValidationError};
     use crate::introspection::tools::execute::{
         EXECUTE_MUTATION_TOOL_NAME, EXECUTE_QUERY_TOOL_NAME, EXECUTE_TOOL_NAME, Execute,
+        MUTATIONS_ONLY, QUERIES_ONLY,
     };
     use crate::operations::MutationMode;
     use rmcp::serde_json::{Value, json};
@@ -376,29 +389,44 @@ mod tests {
 
     // Each split tool runs exactly one operation type; `execute` runs both in `MutationMode::All`.
     #[rstest]
-    #[case::query_tool_runs_query(Execute::query(None), "query Q { id }", true)]
-    #[case::query_tool_rejects_mutation(Execute::query(None), "mutation M { id }", false)]
-    #[case::mutation_tool_runs_mutation(Execute::mutation(None), "mutation M { id }", true)]
-    #[case::mutation_tool_rejects_query(Execute::mutation(None), "query Q { id }", false)]
-    #[case::mutation_tool_rejects_anonymous_query(Execute::mutation(None), "{ id }", false)]
-    #[case::query_tool_rejects_subscription(Execute::query(None), "subscription S { id }", false)]
+    #[case::query_tool_runs_query(Execute::query(None), "query Q { id }", None)]
+    #[case::query_tool_rejects_mutation(
+        Execute::query(None),
+        "mutation M { id }",
+        Some(QUERIES_ONLY)
+    )]
+    #[case::mutation_tool_runs_mutation(Execute::mutation(None), "mutation M { id }", None)]
+    #[case::mutation_tool_rejects_query(
+        Execute::mutation(None),
+        "query Q { id }",
+        Some(MUTATIONS_ONLY)
+    )]
+    #[case::mutation_tool_rejects_anonymous_query(
+        Execute::mutation(None),
+        "{ id }",
+        Some(MUTATIONS_ONLY)
+    )]
+    #[case::query_tool_rejects_subscription(
+        Execute::query(None),
+        "subscription S { id }",
+        Some(QUERIES_ONLY)
+    )]
     #[case::mutation_tool_rejects_subscription(
         Execute::mutation(None),
         "subscription S { id }",
-        false
+        Some(MUTATIONS_ONLY)
     )]
     fn split_execute_tools_accept_one_operation_type(
         #[case] execute: Execute,
         #[case] query: &str,
-        #[case] accepted: bool,
+        #[case] rejection: Option<&str>,
     ) {
         let result = Executable::operation(&execute, json!({ "query": query }));
 
-        if accepted {
-            assert!(result.is_ok(), "{query} should run: {result:?}");
-        } else {
-            assert!(matches!(result, Err(ValidationError(msg)) if msg == "Invalid operation type"));
-        }
+        assert_eq!(
+            result.err().map(|error| error.0),
+            rejection.map(String::from)
+        );
     }
 
     #[rstest]

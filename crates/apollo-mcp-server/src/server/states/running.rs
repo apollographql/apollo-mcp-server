@@ -56,7 +56,7 @@ use crate::{
     headers::{ForwardHeaders, build_request_headers},
     health::HealthCheck,
     introspection::tools::{
-        execute::Execute,
+        execute::{EXECUTE_TOOL_NAME, Execute},
         introspect::{INTROSPECT_TOOL_NAME, Introspect},
         search::{SEARCH_TOOL_NAME, Search},
         validate::{VALIDATE_TOOL_NAME, Validate},
@@ -501,6 +501,14 @@ impl Running {
                 self.headers.clone()
             };
 
+            // Next to `execute`, the split tools are its app-only aliases, so hooks that check
+            // for `execute` must see them under that name.
+            let hook_tool_name = if self.execute_tool.is_some() {
+                EXECUTE_TOOL_NAME
+            } else {
+                &tool_name
+            };
+
             execute_operation(
                 execute_tool,
                 &headers,
@@ -508,7 +516,7 @@ impl Running {
                 &self.endpoint,
                 &self.rhai_engine,
                 axum_parts,
-                &tool_name,
+                hook_tool_name,
             )
             .await
         } else if tool_name == VALIDATE_TOOL_NAME
@@ -3450,7 +3458,6 @@ mod tests {
         use rstest::rstest;
 
         use crate::apps::app::{AppResource, AppResourceSource};
-        use crate::introspection::tools::execute::EXECUTE_TOOL_NAME;
 
         use super::*;
 
@@ -3819,6 +3826,57 @@ mod tests {
             .await;
 
             assert_eq!(response["result"]["isError"], serde_json::json!(!runs));
+            upstream.assert_async().await;
+        }
+
+        #[rstest::rstest]
+        #[case::alias_of_execute(false, "execute")]
+        #[case::split(true, "execute_query")]
+        #[tokio::test]
+        async fn hooks_see_app_only_split_tools_as_execute(
+            #[case] split: bool,
+            #[case] hook_tool_name: &str,
+        ) {
+            let mut running = running_with_shared_exports();
+            if split {
+                split_execute(&mut running);
+            } else {
+                app_only_split_execute(&mut running);
+            }
+            let scripts = tempfile::tempdir().unwrap();
+            std::fs::write(
+                scripts.path().join("main.rhai"),
+                r#"
+                fn on_execute_graphql_operation(ctx) {
+                    let headers = ctx.headers;
+                    headers["x-tool-name"] = ctx.tool_name;
+                    ctx.headers = headers;
+                }
+            "#,
+            )
+            .unwrap();
+            running.rhai_engine = apollo_mcp_rhai::SharedRhaiEngine::load(scripts.path()).unwrap();
+            let mut upstream = mockito::Server::new_async().await;
+            running.endpoint = upstream.url().parse().unwrap();
+            let upstream = upstream
+                .mock("POST", "/")
+                .match_header("x-tool-name", hook_tool_name)
+                .with_header("content-type", "application/json")
+                .with_body(r#"{"data":{"__typename":"Query"}}"#)
+                .expect(1)
+                .create_async()
+                .await;
+
+            shared_request(
+                &running,
+                "tools/call",
+                serde_json::json!({
+                    "name": "execute_query",
+                    "arguments": {"query": "query Ping { __typename }"},
+                }),
+            )
+            .await;
+
             upstream.assert_async().await;
         }
 
