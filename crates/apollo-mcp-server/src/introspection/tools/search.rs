@@ -86,8 +86,11 @@ impl Search {
             leaf_depth,
             index_memory_bytes,
             minify,
-            tool: Tool::new(SEARCH_TOOL_NAME, description, schema_from_type!(Input))
-                .annotate(super::schema_lookup_annotations()),
+            tool: super::titled(
+                Tool::new(SEARCH_TOOL_NAME, description, schema_from_type!(Input))
+                    .annotate(super::schema_lookup_annotations()),
+                "Search GraphQL schema",
+            ),
         })
     }
 

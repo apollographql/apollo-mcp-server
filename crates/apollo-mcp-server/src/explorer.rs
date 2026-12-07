@@ -1,4 +1,5 @@
 use crate::errors::McpError;
+use crate::introspection::tools::titled;
 use crate::schema_from_type;
 use rmcp::model::{CallToolResult, ContentBlock, ErrorCode, Tool, ToolAnnotations};
 use rmcp::schemars::JsonSchema;
@@ -46,18 +47,21 @@ impl Explorer {
         Self {
             graph_id,
             variant,
-            tool: Tool::new(
-                EXPLORER_TOOL_NAME,
-                "Get the URL to open a GraphQL operation in Apollo Explorer",
-                schema_from_type!(Input),
-            )
-            // Formatting a Studio URL touches nothing: no schema, no endpoint, no external call.
-            .annotate(
-                ToolAnnotations::new()
-                    .read_only(true)
-                    .destructive(false)
-                    .idempotent(true)
-                    .open_world(false),
+            tool: titled(
+                Tool::new(
+                    EXPLORER_TOOL_NAME,
+                    "Get the URL to open a GraphQL operation in Apollo Explorer",
+                    schema_from_type!(Input),
+                )
+                // Formatting a Studio URL touches nothing: no schema, no endpoint, no external call.
+                .annotate(
+                    ToolAnnotations::new()
+                        .read_only(true)
+                        .destructive(false)
+                        .idempotent(true)
+                        .open_world(false),
+                ),
+                "Open in Apollo Explorer",
             ),
         }
     }
