@@ -20,7 +20,10 @@ use crate::{
     explorer::Explorer,
     health::HealthCheck,
     introspection::tools::{
-        execute::Execute, introspect::Introspect, search::Search, validate::Validate,
+        execute::{EXECUTE_TOOL_NAME, Execute},
+        introspect::Introspect,
+        search::Search,
+        validate::Validate,
     },
     operations::{MutationMode, RawOperation, warn_app_tool_collisions, warn_unmatched_operations},
     scope_requirements::OperationRequiredScopes,
@@ -71,13 +74,6 @@ impl Starting {
         );
         warn_unmatched_operations(&self.config.param_headers, &operations);
 
-        let execute_tool = self.config.execute_introspection.then(|| {
-            Execute::new(
-                self.config.mutation_mode,
-                self.config.execute_tool_hint.as_deref(),
-            )
-        });
-
         let root_query_type = self
             .config
             .introspect_introspection
@@ -112,6 +108,15 @@ impl Starting {
             self.config.enable_output_schema,
         )
         .map_err(ServerError::Apps)?;
+        let (execute_tool, split_execute_tools) = execute_tools(
+            self.config.execute_introspection,
+            self.config.split_execute,
+            self.config.mutation_mode,
+            self.config.execute_tool_hint.as_deref(),
+            !apps.is_empty(),
+        );
+        let required_scopes =
+            execute_scopes(self.config.required_scopes.clone(), &split_execute_tools);
         let prompts = crate::prompts::load_from_path(&self.config.prompts_dir)
             .map_err(ServerError::Prompts)?;
         let schema = Arc::new(RwLock::new(self.schema));
@@ -178,6 +183,7 @@ impl Starting {
             forward_headers: self.config.forward_headers.clone(),
             endpoint: self.config.endpoint,
             execute_tool,
+            split_execute_tools,
             introspect_tool,
             search_tool,
             explorer_tool,
@@ -253,12 +259,7 @@ impl Starting {
                     service,
                     self.config.cors.clone(),
                 )
-                .with_auth(
-                    auth,
-                    self.config.required_scopes.clone(),
-                    stateful_mode,
-                    &trusted_proxies,
-                )?
+                .with_auth(auth, required_scopes, stateful_mode, &trusted_proxies)?
                 .with_cors()?
                 .with_telemetry(self.config.client_address, trusted_proxies)
                 .with_health(health_check.as_ref())?;
@@ -343,6 +344,51 @@ impl Ready {
 
         Ok(running)
     }
+}
+
+/// Builds `execute` and the tools that each run one operation type.
+///
+/// With `split`, the per-type tools replace `execute`. Without it, they exist only for MCP Apps,
+/// whose client library calls them by name.
+fn execute_tools(
+    enabled: bool,
+    split: bool,
+    mutation_mode: MutationMode,
+    hint: Option<&str>,
+    has_apps: bool,
+) -> (Option<Execute>, Vec<Execute>) {
+    if !enabled {
+        return (None, Vec::new());
+    }
+    let mut split_tools = vec![Execute::query(hint)];
+    if mutation_mode == MutationMode::All {
+        split_tools.push(Execute::mutation(hint));
+    }
+    if split {
+        return (None, split_tools);
+    }
+    let app_tools = if has_apps {
+        split_tools.into_iter().map(Execute::app_only).collect()
+    } else {
+        Vec::new()
+    };
+    (Some(Execute::new(mutation_mode, hint)), app_tools)
+}
+
+/// Gives the per-type tools the scopes of `execute` unless they have their own, so scopes that
+/// gate `execute` keep gating ad hoc operations.
+fn execute_scopes(
+    mut required_scopes: HashMap<String, OperationRequiredScopes>,
+    split_tools: &[Execute],
+) -> HashMap<String, OperationRequiredScopes> {
+    if let Some(scopes) = required_scopes.get(EXECUTE_TOOL_NAME).cloned() {
+        for tool in split_tools {
+            required_scopes
+                .entry(tool.tool.name.to_string())
+                .or_insert_with(|| scopes.clone());
+        }
+    }
+    required_scopes
 }
 
 /// Wrap every route registered so far in the telemetry layers.
@@ -594,6 +640,7 @@ mod tests {
             endpoint: Url::parse("http://localhost:4000").expect("valid url"),
             mutation_mode: MutationMode::All,
             execute_introspection: true,
+            split_execute: false,
             headers: HeaderMap::new(),
             forward_headers: vec![],
             validate_introspection: true,
@@ -1112,5 +1159,153 @@ mod tests {
         server.await.unwrap().unwrap();
 
         (status, body)
+    }
+
+    mod execute_tools {
+        use super::super::execute_tools;
+        use crate::operations::MutationMode;
+        use rstest::rstest;
+
+        fn names(
+            (execute, split): (
+                Option<crate::introspection::tools::execute::Execute>,
+                Vec<crate::introspection::tools::execute::Execute>,
+            ),
+        ) -> (Option<String>, Vec<String>) {
+            (
+                execute.map(|e| e.tool.name.to_string()),
+                split.into_iter().map(|e| e.tool.name.to_string()).collect(),
+            )
+        }
+
+        #[rstest]
+        #[case::disabled(false, false, MutationMode::All, true, None, &[])]
+        #[case::disabled_ignores_split(false, true, MutationMode::All, true, None, &[])]
+        #[case::single(true, false, MutationMode::All, false, Some("execute"), &[])]
+        #[case::single_adds_split_tools_for_apps(true, false, MutationMode::All, true, Some("execute"), &["execute_query", "execute_mutation"])]
+        #[case::single_reads_only_for_apps(true, false, MutationMode::Explicit, true, Some("execute"), &["execute_query"])]
+        #[case::split_reads_only(true, true, MutationMode::None, false, None, &["execute_query"])]
+        #[case::split_explicit_mutations(true, true, MutationMode::Explicit, false, None, &["execute_query"])]
+        #[case::split_with_mutations(true, true, MutationMode::All, false, None, &["execute_query", "execute_mutation"])]
+        #[case::split_drops_execute_for_apps(true, true, MutationMode::All, true, None, &["execute_query", "execute_mutation"])]
+        fn builds_the_configured_tools(
+            #[case] enabled: bool,
+            #[case] split: bool,
+            #[case] mutation_mode: MutationMode,
+            #[case] has_apps: bool,
+            #[case] execute: Option<&str>,
+            #[case] split_tools: &[&str],
+        ) {
+            assert_eq!(
+                names(execute_tools(enabled, split, mutation_mode, None, has_apps)),
+                (
+                    execute.map(String::from),
+                    split_tools.iter().map(|name| name.to_string()).collect()
+                )
+            );
+        }
+
+        #[rstest]
+        #[case::split_tools_are_listed_to_the_model(true, None)]
+        #[case::app_tools_are_hidden_from_the_model(false, Some(serde_json::json!({"visibility": ["app"]})))]
+        fn only_tools_added_for_apps_are_app_only(
+            #[case] split: bool,
+            #[case] ui: Option<serde_json::Value>,
+        ) {
+            let (_, tools) = execute_tools(true, split, MutationMode::All, None, true);
+
+            for tool in tools {
+                assert_eq!(tool.tool.meta.and_then(|meta| meta.get("ui").cloned()), ui);
+            }
+        }
+    }
+
+    mod execute_scopes {
+        use super::super::{Config, ReadyTransport, execute_scopes, execute_tools};
+        use super::{config, starting};
+        use crate::auth::tests::mock_issuer;
+        use crate::health::HealthCheckConfig;
+        use crate::operations::MutationMode;
+        use crate::scope_requirements::OperationRequiredScopes;
+        use crate::server::Transport;
+        use axum::{
+            body::Body,
+            http::{Request, StatusCode},
+        };
+        use http::header::{AUTHORIZATION, WWW_AUTHENTICATE};
+        use rstest::rstest;
+        use std::collections::HashMap;
+        use tower::ServiceExt;
+
+        fn scopes(scope: &str) -> OperationRequiredScopes {
+            serde_json::from_value(serde_json::json!([scope])).unwrap()
+        }
+
+        #[rstest]
+        #[case::inherited_next_to_execute(false, &[], "write")]
+        #[case::inherited_when_split(true, &[], "write")]
+        #[case::own_key_wins(true, &[("execute_query", "read")], "read")]
+        fn execute_query_scopes(
+            #[case] split: bool,
+            #[case] configured: &[(&str, &str)],
+            #[case] expected: &str,
+        ) {
+            let (_, tools) = execute_tools(true, split, MutationMode::All, None, true);
+            let mut required: HashMap<_, _> = configured
+                .iter()
+                .map(|(tool, scope)| (tool.to_string(), scopes(scope)))
+                .collect();
+            required.insert("execute".to_string(), scopes("write"));
+
+            let required = execute_scopes(required, &tools);
+
+            assert_eq!(required.get("execute_query"), Some(&scopes(expected)));
+        }
+
+        #[tokio::test]
+        async fn started_server_requires_the_execute_scopes_for_execute_mutation() {
+            let issuer = mock_issuer("read").await;
+            let mut config = Config {
+                split_execute: true,
+                required_scopes: HashMap::from([("execute".to_string(), scopes("write"))]),
+                ..config(0, HealthCheckConfig::default())
+            };
+            let Transport::StreamableHttp { auth, .. } = &mut config.transport else {
+                panic!("the test config uses the HTTP transport");
+            };
+            *auth = Some(Box::new(
+                serde_json::from_value(serde_json::json!({
+                    "servers": [issuer.server.url()],
+                    "audiences": ["test-audience"],
+                    "resource": "https://mcp.example.com/mcp",
+                    "scopes": ["read"],
+                }))
+                .unwrap(),
+            ));
+
+            let ready = starting(config).prepare().await.unwrap();
+            let ReadyTransport::StreamableHttp { listeners, .. } = ready.transport else {
+                panic!("the test config uses the HTTP transport");
+            };
+            let router = listeners.into_iter().next().unwrap().router;
+            let body = serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": "execute_mutation"},
+            });
+            let request = Request::builder()
+                .method("POST")
+                .uri("/mcp")
+                .header(AUTHORIZATION, format!("Bearer {}", issuer.token))
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap();
+            let response = router.oneshot(request).await.unwrap();
+
+            let challenge = response.headers().get(WWW_AUTHENTICATE).unwrap().to_str();
+            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+            assert!(challenge.unwrap().contains(r#"scope="write""#));
+        }
     }
 }
