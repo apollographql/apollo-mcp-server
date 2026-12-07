@@ -32,7 +32,7 @@ The server calls the hook once per tool call, before it validates the operation 
 | Tool                                           | Hook runs                                                                                                                                                  |
 | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Operation tools                                | Once per tool call.                                                                                                                                        |
-| `execute`                                      | Once per tool call.                                                                                                                                        |
+| `execute`, `execute_query`, `execute_mutation` | Once per tool call.                                                                                                                                        |
 | [MCP Apps](/apollo-mcp-server/mcp-apps) tools  | Once per tool call. [Prefetch](/apollo-mcp-server/mcp-apps-reference#prefetch-directive) operations reuse the endpoint and headers that the hook returned. |
 | `introspect`, `search`, `validate`, `explorer` | Never. These tools don't send requests to your endpoint.                                                                                                   |
 

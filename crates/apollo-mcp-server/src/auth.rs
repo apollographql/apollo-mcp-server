@@ -1096,7 +1096,7 @@ async fn oauth_validate(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use axum::middleware::from_fn_with_state;
     use axum::routing::{get, post};
@@ -1215,13 +1215,13 @@ mod tests {
 
     /// A mock authorization server and a valid token it signed. Mockito drops
     /// a route with its handle, so keep this alive while the token is used.
-    struct MockIssuer {
-        server: mockito::ServerGuard,
+    pub(crate) struct MockIssuer {
+        pub(crate) server: mockito::ServerGuard,
         _routes: [mockito::Mock; 2],
-        token: String,
+        pub(crate) token: String,
     }
 
-    async fn mock_issuer(scope: &str) -> MockIssuer {
+    pub(crate) async fn mock_issuer(scope: &str) -> MockIssuer {
         use base64::Engine as _;
         use base64::engine::general_purpose::URL_SAFE_NO_PAD;
         use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};

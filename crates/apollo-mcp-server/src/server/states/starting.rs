@@ -1221,11 +1221,21 @@ mod tests {
     }
 
     mod execute_scopes {
-        use super::super::{execute_scopes, execute_tools};
+        use super::super::{Config, ReadyTransport, execute_scopes, execute_tools};
+        use super::{config, starting};
+        use crate::auth::tests::mock_issuer;
+        use crate::health::HealthCheckConfig;
         use crate::operations::MutationMode;
         use crate::scope_requirements::OperationRequiredScopes;
+        use crate::server::Transport;
+        use axum::{
+            body::Body,
+            http::{Request, StatusCode},
+        };
+        use http::header::{AUTHORIZATION, WWW_AUTHENTICATE};
         use rstest::rstest;
         use std::collections::HashMap;
+        use tower::ServiceExt;
 
         fn scopes(scope: &str) -> OperationRequiredScopes {
             serde_json::from_value(serde_json::json!([scope])).unwrap()
@@ -1250,6 +1260,52 @@ mod tests {
             let required = execute_scopes(required, &tools);
 
             assert_eq!(required.get("execute_query"), Some(&scopes(expected)));
+        }
+
+        #[tokio::test]
+        async fn started_server_requires_the_execute_scopes_for_execute_mutation() {
+            let issuer = mock_issuer("read").await;
+            let mut config = Config {
+                split_execute: true,
+                required_scopes: HashMap::from([("execute".to_string(), scopes("write"))]),
+                ..config(0, HealthCheckConfig::default())
+            };
+            let Transport::StreamableHttp { auth, .. } = &mut config.transport else {
+                panic!("the test config uses the HTTP transport");
+            };
+            *auth = Some(Box::new(
+                serde_json::from_value(serde_json::json!({
+                    "servers": [issuer.server.url()],
+                    "audiences": ["test-audience"],
+                    "resource": "https://mcp.example.com/mcp",
+                    "scopes": ["read"],
+                }))
+                .unwrap(),
+            ));
+
+            let ready = starting(config).prepare().await.unwrap();
+            let ReadyTransport::StreamableHttp { listeners, .. } = ready.transport else {
+                panic!("the test config uses the HTTP transport");
+            };
+            let router = listeners.into_iter().next().unwrap().router;
+            let body = serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": "execute_mutation"},
+            });
+            let request = Request::builder()
+                .method("POST")
+                .uri("/mcp")
+                .header(AUTHORIZATION, format!("Bearer {}", issuer.token))
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap();
+            let response = router.oneshot(request).await.unwrap();
+
+            let challenge = response.headers().get(WWW_AUTHENTICATE).unwrap().to_str();
+            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+            assert!(challenge.unwrap().contains(r#"scope="write""#));
         }
     }
 }
