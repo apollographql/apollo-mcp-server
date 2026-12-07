@@ -10,14 +10,14 @@ version.workspace = true
 description = "Registry providing schema and operations to the MCP Server. Internal to apollo-mcp-server; not a stable public API."
 
 [dependencies]
-derive_more = { version = "2.0.1", default-features = false, features = [
+derive_more = { version = "2.1.1", default-features = false, features = [
   "from",
   "display",
 ] }
-educe = "0.6.0"
+educe = "0.8.2"
 futures.workspace = true
-graphql_client = "0.14.0"
-notify = "8.0.0"
+graphql_client = "0.16.1"
+notify = "9.0.0"
 reqwest.workspace = true
 secrecy.workspace = true
 serde.workspace = true
@@ -25,21 +25,21 @@ serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-stream.workspace = true
-tower = "0.5.2"
+tower = "0.5.3"
 tracing.workspace = true
 url.workspace = true
-uuid = { version = "1.16.0", features = ["serde", "v4"] }
+uuid = { version = "1.29.3", features = ["serde", "v4"] }
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
 insta.workspace = true
 tempfile.workspace = true
-test-log = { version = "0.2.16", default-features = false, features = [
+test-log = { version = "0.2.21", default-features = false, features = [
   "trace",
 ] }
 tracing-core.workspace = true
 tracing-futures = { version = "0.2.5", features = ["futures-03"] }
-wiremock = "0.6.3"
+wiremock = "0.6.5"
 
 [lints]
 workspace = true

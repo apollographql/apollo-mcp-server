@@ -103,9 +103,11 @@ fn watch_inner(
         config,
     )
     .unwrap_or_else(|_| panic!("could not create watch on: {path:?}"));
-    watcher
-        .watch(&path, recursive_mode)
-        .unwrap_or_else(|_| panic!("could not watch: {path:?}"));
+    // A path that cannot be watched only loses hot reload. The initial event
+    // below still makes the caller read the path and handle a read error.
+    if let Err(e) = watcher.watch(&path, recursive_mode) {
+        tracing::error!("could not watch {path:?}; hot reload is disabled for this path: {e}");
+    }
     // Tell watchers once they should read the file once,
     // then listen to fs events.
     stream::once(future::ready(()))
@@ -169,6 +171,18 @@ pub(crate) mod tests {
 
         // Modify the file in the subdirectory
         write_and_flush(&mut file, "changed content").await;
+        assert!(futures::poll!(watch.next()).is_ready());
+    }
+
+    #[test(tokio::test)]
+    async fn missing_path_emits_initial_event() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut watch = watch_inner(
+            &dir.path().join("missing.graphql"),
+            Duration::from_millis(100),
+            RecursiveMode::NonRecursive,
+        );
+
         assert!(futures::poll!(watch.next()).is_ready());
     }
 
