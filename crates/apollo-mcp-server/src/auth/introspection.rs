@@ -344,6 +344,14 @@ impl Introspector {
             );
             return None;
         }
+        if downgrades_to_cleartext(&self.server, &metadata.introspection_endpoint) {
+            tracing::warn!(
+                server = %self.server,
+                introspection_endpoint = %metadata.introspection_endpoint,
+                "Authorization server metadata advertises an introspection endpoint that is not HTTPS; rejecting metadata"
+            );
+            return None;
+        }
         Some(Endpoint {
             url: metadata.introspection_endpoint,
             issuer: metadata.issuer,
@@ -485,6 +493,12 @@ impl Introspected {
             principal: self.principal,
         }
     }
+}
+
+/// Whether calling `endpoint` would send the client secret and the token in
+/// cleartext although the configured server is reached over TLS.
+fn downgrades_to_cleartext(server: &Url, endpoint: &Url) -> bool {
+    server.scheme() == "https" && endpoint.scheme() != "https"
 }
 
 fn form_encode(value: &str) -> String {
@@ -1089,6 +1103,33 @@ mod tests {
         let cache = introspector.cache.lock();
         assert_eq!(cache.len(), CACHE_CAPACITY);
         assert!(!cache.contains_key(&[0xff; 32]));
+    }
+
+    #[rstest]
+    #[case::https_server_http_endpoint(
+        "https://idp.example.com",
+        "http://idp.example.com/introspect",
+        true
+    )]
+    #[case::https_server_https_endpoint(
+        "https://idp.example.com",
+        "https://idp.example.com/introspect",
+        false
+    )]
+    #[case::http_server_http_endpoint(
+        "http://localhost:8080",
+        "http://localhost:8080/introspect",
+        false
+    )]
+    fn downgrades_to_cleartext_only_from_an_https_server(
+        #[case] server: &str,
+        #[case] endpoint: &str,
+        #[case] expected: bool,
+    ) {
+        let server = Url::parse(server).expect("valid server URL");
+        let endpoint = Url::parse(endpoint).expect("valid endpoint URL");
+
+        assert_eq!(downgrades_to_cleartext(&server, &endpoint), expected);
     }
 
     #[test]
