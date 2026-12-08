@@ -384,7 +384,7 @@ overrides:
         theme: dark
 ```
 
-Keys must exactly match the MCP tool name, so the map also works for the built-in tools (`introspect`, `search`, `validate`, `execute`, and `explorer`). Tools without an entry advertise no icon. Each icon accepts the same fields as a [server icon](/apollo-mcp-server/config-file#icon).
+Keys must exactly match the MCP tool name, so the map also works for the built-in tools (`introspect`, `search`, `validate`, `execute`, and `explorer`). If you [split `execute`](#separate-tools-for-reads-and-writes), `execute_query` and `execute_mutation` use the icons of the `execute` entry unless they have their own. Tools without an entry advertise no icon. Each icon accepts the same fields as a [server icon](/apollo-mcp-server/config-file#icon).
 
 ### Config-level parameter headers
 

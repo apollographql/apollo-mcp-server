@@ -116,7 +116,8 @@ impl Starting {
             !apps.is_empty(),
         );
         let required_scopes =
-            execute_scopes(self.config.required_scopes.clone(), &split_execute_tools);
+            inherit_execute_entry(self.config.required_scopes.clone(), &split_execute_tools);
+        let tool_icons = inherit_execute_entry(self.config.tool_icons, &split_execute_tools);
         let prompts = crate::prompts::load_from_path(&self.config.prompts_dir)
             .map_err(ServerError::Prompts)?;
         let schema = Arc::new(RwLock::new(self.schema));
@@ -200,7 +201,7 @@ impl Starting {
             descriptions: self.config.descriptions,
             annotations: self.config.annotations,
             param_headers: self.config.param_headers,
-            tool_icons: self.config.tool_icons,
+            tool_icons,
             health_check: health_check.clone(),
             server_info: self.config.server_info.clone(),
             instructions,
@@ -376,20 +377,20 @@ fn execute_tools(
     (Some(Execute::new(mutation_mode, hint)), app_tools)
 }
 
-/// Gives the per-type tools the scopes of `execute` unless they have their own, so scopes that
-/// gate `execute` keep gating ad hoc operations.
-fn execute_scopes(
-    mut required_scopes: HashMap<String, OperationRequiredScopes>,
+/// Gives the per-type tools the `execute` entry of a per-tool override unless they have their
+/// own, so scopes that gate `execute` keep gating ad hoc operations and its icons carry over.
+fn inherit_execute_entry<V: Clone>(
+    mut overrides: HashMap<String, V>,
     split_tools: &[Execute],
-) -> HashMap<String, OperationRequiredScopes> {
-    if let Some(scopes) = required_scopes.get(EXECUTE_TOOL_NAME).cloned() {
+) -> HashMap<String, V> {
+    if let Some(entry) = overrides.get(EXECUTE_TOOL_NAME).cloned() {
         for tool in split_tools {
-            required_scopes
+            overrides
                 .entry(tool.tool.name.to_string())
-                .or_insert_with(|| scopes.clone());
+                .or_insert_with(|| entry.clone());
         }
     }
-    required_scopes
+    overrides
 }
 
 /// Wrap every route registered so far in the telemetry layers.
@@ -1223,7 +1224,7 @@ mod tests {
     }
 
     mod execute_scopes {
-        use super::super::{Config, ReadyTransport, execute_scopes, execute_tools};
+        use super::super::{Config, ReadyTransport, execute_tools, inherit_execute_entry};
         use super::{config, starting};
         use crate::auth::tests::mock_issuer;
         use crate::health::HealthCheckConfig;
@@ -1259,7 +1260,7 @@ mod tests {
                 .collect();
             required.insert("execute".to_string(), scopes("write"));
 
-            let required = execute_scopes(required, &tools);
+            let required = inherit_execute_entry(required, &tools);
 
             assert_eq!(required.get("execute_query"), Some(&scopes(expected)));
         }
