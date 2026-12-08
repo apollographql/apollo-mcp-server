@@ -1047,63 +1047,77 @@ mod tests {
                     "type": String("object"),
                     "properties": Object {
                         "data": Object {
-                            "type": String("object"),
-                            "properties": Object {
-                                "id": Object {
-                                    "anyOf": Array [
-                                        Object {
-                                            "type": String("string"),
-                                        },
-                                        Object {
-                                            "type": String("null"),
-                                        },
-                                    ],
-                                },
-                            },
-                        },
-                        "errors": Object {
-                            "type": String("array"),
-                            "items": Object {
-                                "type": String("object"),
-                                "properties": Object {
-                                    "message": Object {
-                                        "type": String("string"),
-                                    },
-                                    "locations": Object {
-                                        "type": String("array"),
-                                        "items": Object {
-                                            "type": String("object"),
-                                            "properties": Object {
-                                                "line": Object {
-                                                    "type": String("integer"),
-                                                },
-                                                "column": Object {
-                                                    "type": String("integer"),
-                                                },
-                                            },
-                                        },
-                                    },
-                                    "path": Object {
-                                        "type": String("array"),
-                                        "items": Object {
-                                            "oneOf": Array [
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("object"),
+                                    "properties": Object {
+                                        "id": Object {
+                                            "anyOf": Array [
                                                 Object {
                                                     "type": String("string"),
                                                 },
                                                 Object {
-                                                    "type": String("integer"),
+                                                    "type": String("null"),
                                                 },
                                             ],
                                         },
                                     },
-                                    "extensions": Object {
+                                },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
+                        },
+                        "errors": Object {
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("array"),
+                                    "items": Object {
                                         "type": String("object"),
+                                        "properties": Object {
+                                            "message": Object {
+                                                "type": String("string"),
+                                            },
+                                            "locations": Object {
+                                                "type": String("array"),
+                                                "items": Object {
+                                                    "type": String("object"),
+                                                    "properties": Object {
+                                                        "line": Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                        "column": Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                    },
+                                                },
+                                            },
+                                            "path": Object {
+                                                "type": String("array"),
+                                                "items": Object {
+                                                    "oneOf": Array [
+                                                        Object {
+                                                            "type": String("string"),
+                                                        },
+                                                        Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                    ],
+                                                },
+                                            },
+                                            "extensions": Object {
+                                                "type": String("object"),
+                                            },
+                                        },
+                                        "required": Array [
+                                            String("message"),
+                                        ],
                                     },
                                 },
-                                "required": Array [
-                                    String("message"),
-                                ],
-                            },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
                         },
                         "extensions": Object {
                             "type": String("object"),
@@ -1432,63 +1446,77 @@ mod tests {
                     "type": String("object"),
                     "properties": Object {
                         "data": Object {
-                            "type": String("object"),
-                            "properties": Object {
-                                "id": Object {
-                                    "anyOf": Array [
-                                        Object {
-                                            "type": String("string"),
-                                        },
-                                        Object {
-                                            "type": String("null"),
-                                        },
-                                    ],
-                                },
-                            },
-                        },
-                        "errors": Object {
-                            "type": String("array"),
-                            "items": Object {
-                                "type": String("object"),
-                                "properties": Object {
-                                    "message": Object {
-                                        "type": String("string"),
-                                    },
-                                    "locations": Object {
-                                        "type": String("array"),
-                                        "items": Object {
-                                            "type": String("object"),
-                                            "properties": Object {
-                                                "line": Object {
-                                                    "type": String("integer"),
-                                                },
-                                                "column": Object {
-                                                    "type": String("integer"),
-                                                },
-                                            },
-                                        },
-                                    },
-                                    "path": Object {
-                                        "type": String("array"),
-                                        "items": Object {
-                                            "oneOf": Array [
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("object"),
+                                    "properties": Object {
+                                        "id": Object {
+                                            "anyOf": Array [
                                                 Object {
                                                     "type": String("string"),
                                                 },
                                                 Object {
-                                                    "type": String("integer"),
+                                                    "type": String("null"),
                                                 },
                                             ],
                                         },
                                     },
-                                    "extensions": Object {
+                                },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
+                        },
+                        "errors": Object {
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("array"),
+                                    "items": Object {
                                         "type": String("object"),
+                                        "properties": Object {
+                                            "message": Object {
+                                                "type": String("string"),
+                                            },
+                                            "locations": Object {
+                                                "type": String("array"),
+                                                "items": Object {
+                                                    "type": String("object"),
+                                                    "properties": Object {
+                                                        "line": Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                        "column": Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                    },
+                                                },
+                                            },
+                                            "path": Object {
+                                                "type": String("array"),
+                                                "items": Object {
+                                                    "oneOf": Array [
+                                                        Object {
+                                                            "type": String("string"),
+                                                        },
+                                                        Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                    ],
+                                                },
+                                            },
+                                            "extensions": Object {
+                                                "type": String("object"),
+                                            },
+                                        },
+                                        "required": Array [
+                                            String("message"),
+                                        ],
                                     },
                                 },
-                                "required": Array [
-                                    String("message"),
-                                ],
-                            },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
                         },
                         "extensions": Object {
                             "type": String("object"),
@@ -1588,63 +1616,77 @@ mod tests {
                     "type": String("object"),
                     "properties": Object {
                         "data": Object {
-                            "type": String("object"),
-                            "properties": Object {
-                                "id": Object {
-                                    "anyOf": Array [
-                                        Object {
-                                            "type": String("string"),
-                                        },
-                                        Object {
-                                            "type": String("null"),
-                                        },
-                                    ],
-                                },
-                            },
-                        },
-                        "errors": Object {
-                            "type": String("array"),
-                            "items": Object {
-                                "type": String("object"),
-                                "properties": Object {
-                                    "message": Object {
-                                        "type": String("string"),
-                                    },
-                                    "locations": Object {
-                                        "type": String("array"),
-                                        "items": Object {
-                                            "type": String("object"),
-                                            "properties": Object {
-                                                "line": Object {
-                                                    "type": String("integer"),
-                                                },
-                                                "column": Object {
-                                                    "type": String("integer"),
-                                                },
-                                            },
-                                        },
-                                    },
-                                    "path": Object {
-                                        "type": String("array"),
-                                        "items": Object {
-                                            "oneOf": Array [
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("object"),
+                                    "properties": Object {
+                                        "id": Object {
+                                            "anyOf": Array [
                                                 Object {
                                                     "type": String("string"),
                                                 },
                                                 Object {
-                                                    "type": String("integer"),
+                                                    "type": String("null"),
                                                 },
                                             ],
                                         },
                                     },
-                                    "extensions": Object {
+                                },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
+                        },
+                        "errors": Object {
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("array"),
+                                    "items": Object {
                                         "type": String("object"),
+                                        "properties": Object {
+                                            "message": Object {
+                                                "type": String("string"),
+                                            },
+                                            "locations": Object {
+                                                "type": String("array"),
+                                                "items": Object {
+                                                    "type": String("object"),
+                                                    "properties": Object {
+                                                        "line": Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                        "column": Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                    },
+                                                },
+                                            },
+                                            "path": Object {
+                                                "type": String("array"),
+                                                "items": Object {
+                                                    "oneOf": Array [
+                                                        Object {
+                                                            "type": String("string"),
+                                                        },
+                                                        Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                    ],
+                                                },
+                                            },
+                                            "extensions": Object {
+                                                "type": String("object"),
+                                            },
+                                        },
+                                        "required": Array [
+                                            String("message"),
+                                        ],
                                     },
                                 },
-                                "required": Array [
-                                    String("message"),
-                                ],
-                            },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
                         },
                         "extensions": Object {
                             "type": String("object"),
@@ -1747,63 +1789,77 @@ mod tests {
                     "type": String("object"),
                     "properties": Object {
                         "data": Object {
-                            "type": String("object"),
-                            "properties": Object {
-                                "id": Object {
-                                    "anyOf": Array [
-                                        Object {
-                                            "type": String("string"),
-                                        },
-                                        Object {
-                                            "type": String("null"),
-                                        },
-                                    ],
-                                },
-                            },
-                        },
-                        "errors": Object {
-                            "type": String("array"),
-                            "items": Object {
-                                "type": String("object"),
-                                "properties": Object {
-                                    "message": Object {
-                                        "type": String("string"),
-                                    },
-                                    "locations": Object {
-                                        "type": String("array"),
-                                        "items": Object {
-                                            "type": String("object"),
-                                            "properties": Object {
-                                                "line": Object {
-                                                    "type": String("integer"),
-                                                },
-                                                "column": Object {
-                                                    "type": String("integer"),
-                                                },
-                                            },
-                                        },
-                                    },
-                                    "path": Object {
-                                        "type": String("array"),
-                                        "items": Object {
-                                            "oneOf": Array [
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("object"),
+                                    "properties": Object {
+                                        "id": Object {
+                                            "anyOf": Array [
                                                 Object {
                                                     "type": String("string"),
                                                 },
                                                 Object {
-                                                    "type": String("integer"),
+                                                    "type": String("null"),
                                                 },
                                             ],
                                         },
                                     },
-                                    "extensions": Object {
+                                },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
+                        },
+                        "errors": Object {
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("array"),
+                                    "items": Object {
                                         "type": String("object"),
+                                        "properties": Object {
+                                            "message": Object {
+                                                "type": String("string"),
+                                            },
+                                            "locations": Object {
+                                                "type": String("array"),
+                                                "items": Object {
+                                                    "type": String("object"),
+                                                    "properties": Object {
+                                                        "line": Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                        "column": Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                    },
+                                                },
+                                            },
+                                            "path": Object {
+                                                "type": String("array"),
+                                                "items": Object {
+                                                    "oneOf": Array [
+                                                        Object {
+                                                            "type": String("string"),
+                                                        },
+                                                        Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                    ],
+                                                },
+                                            },
+                                            "extensions": Object {
+                                                "type": String("object"),
+                                            },
+                                        },
+                                        "required": Array [
+                                            String("message"),
+                                        ],
                                     },
                                 },
-                                "required": Array [
-                                    String("message"),
-                                ],
-                            },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
                         },
                         "extensions": Object {
                             "type": String("object"),
@@ -1910,63 +1966,77 @@ mod tests {
                     "type": String("object"),
                     "properties": Object {
                         "data": Object {
-                            "type": String("object"),
-                            "properties": Object {
-                                "id": Object {
-                                    "anyOf": Array [
-                                        Object {
-                                            "type": String("string"),
-                                        },
-                                        Object {
-                                            "type": String("null"),
-                                        },
-                                    ],
-                                },
-                            },
-                        },
-                        "errors": Object {
-                            "type": String("array"),
-                            "items": Object {
-                                "type": String("object"),
-                                "properties": Object {
-                                    "message": Object {
-                                        "type": String("string"),
-                                    },
-                                    "locations": Object {
-                                        "type": String("array"),
-                                        "items": Object {
-                                            "type": String("object"),
-                                            "properties": Object {
-                                                "line": Object {
-                                                    "type": String("integer"),
-                                                },
-                                                "column": Object {
-                                                    "type": String("integer"),
-                                                },
-                                            },
-                                        },
-                                    },
-                                    "path": Object {
-                                        "type": String("array"),
-                                        "items": Object {
-                                            "oneOf": Array [
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("object"),
+                                    "properties": Object {
+                                        "id": Object {
+                                            "anyOf": Array [
                                                 Object {
                                                     "type": String("string"),
                                                 },
                                                 Object {
-                                                    "type": String("integer"),
+                                                    "type": String("null"),
                                                 },
                                             ],
                                         },
                                     },
-                                    "extensions": Object {
+                                },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
+                        },
+                        "errors": Object {
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("array"),
+                                    "items": Object {
                                         "type": String("object"),
+                                        "properties": Object {
+                                            "message": Object {
+                                                "type": String("string"),
+                                            },
+                                            "locations": Object {
+                                                "type": String("array"),
+                                                "items": Object {
+                                                    "type": String("object"),
+                                                    "properties": Object {
+                                                        "line": Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                        "column": Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                    },
+                                                },
+                                            },
+                                            "path": Object {
+                                                "type": String("array"),
+                                                "items": Object {
+                                                    "oneOf": Array [
+                                                        Object {
+                                                            "type": String("string"),
+                                                        },
+                                                        Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                    ],
+                                                },
+                                            },
+                                            "extensions": Object {
+                                                "type": String("object"),
+                                            },
+                                        },
+                                        "required": Array [
+                                            String("message"),
+                                        ],
                                     },
                                 },
-                                "required": Array [
-                                    String("message"),
-                                ],
-                            },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
                         },
                         "extensions": Object {
                             "type": String("object"),
@@ -2077,63 +2147,77 @@ mod tests {
                     "type": String("object"),
                     "properties": Object {
                         "data": Object {
-                            "type": String("object"),
-                            "properties": Object {
-                                "id": Object {
-                                    "anyOf": Array [
-                                        Object {
-                                            "type": String("string"),
-                                        },
-                                        Object {
-                                            "type": String("null"),
-                                        },
-                                    ],
-                                },
-                            },
-                        },
-                        "errors": Object {
-                            "type": String("array"),
-                            "items": Object {
-                                "type": String("object"),
-                                "properties": Object {
-                                    "message": Object {
-                                        "type": String("string"),
-                                    },
-                                    "locations": Object {
-                                        "type": String("array"),
-                                        "items": Object {
-                                            "type": String("object"),
-                                            "properties": Object {
-                                                "line": Object {
-                                                    "type": String("integer"),
-                                                },
-                                                "column": Object {
-                                                    "type": String("integer"),
-                                                },
-                                            },
-                                        },
-                                    },
-                                    "path": Object {
-                                        "type": String("array"),
-                                        "items": Object {
-                                            "oneOf": Array [
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("object"),
+                                    "properties": Object {
+                                        "id": Object {
+                                            "anyOf": Array [
                                                 Object {
                                                     "type": String("string"),
                                                 },
                                                 Object {
-                                                    "type": String("integer"),
+                                                    "type": String("null"),
                                                 },
                                             ],
                                         },
                                     },
-                                    "extensions": Object {
+                                },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
+                        },
+                        "errors": Object {
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("array"),
+                                    "items": Object {
                                         "type": String("object"),
+                                        "properties": Object {
+                                            "message": Object {
+                                                "type": String("string"),
+                                            },
+                                            "locations": Object {
+                                                "type": String("array"),
+                                                "items": Object {
+                                                    "type": String("object"),
+                                                    "properties": Object {
+                                                        "line": Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                        "column": Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                    },
+                                                },
+                                            },
+                                            "path": Object {
+                                                "type": String("array"),
+                                                "items": Object {
+                                                    "oneOf": Array [
+                                                        Object {
+                                                            "type": String("string"),
+                                                        },
+                                                        Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                    ],
+                                                },
+                                            },
+                                            "extensions": Object {
+                                                "type": String("object"),
+                                            },
+                                        },
+                                        "required": Array [
+                                            String("message"),
+                                        ],
                                     },
                                 },
-                                "required": Array [
-                                    String("message"),
-                                ],
-                            },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
                         },
                         "extensions": Object {
                             "type": String("object"),
@@ -2254,63 +2338,77 @@ mod tests {
                     "type": String("object"),
                     "properties": Object {
                         "data": Object {
-                            "type": String("object"),
-                            "properties": Object {
-                                "id": Object {
-                                    "anyOf": Array [
-                                        Object {
-                                            "type": String("string"),
-                                        },
-                                        Object {
-                                            "type": String("null"),
-                                        },
-                                    ],
-                                },
-                            },
-                        },
-                        "errors": Object {
-                            "type": String("array"),
-                            "items": Object {
-                                "type": String("object"),
-                                "properties": Object {
-                                    "message": Object {
-                                        "type": String("string"),
-                                    },
-                                    "locations": Object {
-                                        "type": String("array"),
-                                        "items": Object {
-                                            "type": String("object"),
-                                            "properties": Object {
-                                                "line": Object {
-                                                    "type": String("integer"),
-                                                },
-                                                "column": Object {
-                                                    "type": String("integer"),
-                                                },
-                                            },
-                                        },
-                                    },
-                                    "path": Object {
-                                        "type": String("array"),
-                                        "items": Object {
-                                            "oneOf": Array [
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("object"),
+                                    "properties": Object {
+                                        "id": Object {
+                                            "anyOf": Array [
                                                 Object {
                                                     "type": String("string"),
                                                 },
                                                 Object {
-                                                    "type": String("integer"),
+                                                    "type": String("null"),
                                                 },
                                             ],
                                         },
                                     },
-                                    "extensions": Object {
+                                },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
+                        },
+                        "errors": Object {
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("array"),
+                                    "items": Object {
                                         "type": String("object"),
+                                        "properties": Object {
+                                            "message": Object {
+                                                "type": String("string"),
+                                            },
+                                            "locations": Object {
+                                                "type": String("array"),
+                                                "items": Object {
+                                                    "type": String("object"),
+                                                    "properties": Object {
+                                                        "line": Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                        "column": Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                    },
+                                                },
+                                            },
+                                            "path": Object {
+                                                "type": String("array"),
+                                                "items": Object {
+                                                    "oneOf": Array [
+                                                        Object {
+                                                            "type": String("string"),
+                                                        },
+                                                        Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                    ],
+                                                },
+                                            },
+                                            "extensions": Object {
+                                                "type": String("object"),
+                                            },
+                                        },
+                                        "required": Array [
+                                            String("message"),
+                                        ],
                                     },
                                 },
-                                "required": Array [
-                                    String("message"),
-                                ],
-                            },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
                         },
                         "extensions": Object {
                             "type": String("object"),
@@ -2454,63 +2552,77 @@ mod tests {
                     "type": String("object"),
                     "properties": Object {
                         "data": Object {
-                            "type": String("object"),
-                            "properties": Object {
-                                "id": Object {
-                                    "anyOf": Array [
-                                        Object {
-                                            "type": String("string"),
-                                        },
-                                        Object {
-                                            "type": String("null"),
-                                        },
-                                    ],
-                                },
-                            },
-                        },
-                        "errors": Object {
-                            "type": String("array"),
-                            "items": Object {
-                                "type": String("object"),
-                                "properties": Object {
-                                    "message": Object {
-                                        "type": String("string"),
-                                    },
-                                    "locations": Object {
-                                        "type": String("array"),
-                                        "items": Object {
-                                            "type": String("object"),
-                                            "properties": Object {
-                                                "line": Object {
-                                                    "type": String("integer"),
-                                                },
-                                                "column": Object {
-                                                    "type": String("integer"),
-                                                },
-                                            },
-                                        },
-                                    },
-                                    "path": Object {
-                                        "type": String("array"),
-                                        "items": Object {
-                                            "oneOf": Array [
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("object"),
+                                    "properties": Object {
+                                        "id": Object {
+                                            "anyOf": Array [
                                                 Object {
                                                     "type": String("string"),
                                                 },
                                                 Object {
-                                                    "type": String("integer"),
+                                                    "type": String("null"),
                                                 },
                                             ],
                                         },
                                     },
-                                    "extensions": Object {
+                                },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
+                        },
+                        "errors": Object {
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("array"),
+                                    "items": Object {
                                         "type": String("object"),
+                                        "properties": Object {
+                                            "message": Object {
+                                                "type": String("string"),
+                                            },
+                                            "locations": Object {
+                                                "type": String("array"),
+                                                "items": Object {
+                                                    "type": String("object"),
+                                                    "properties": Object {
+                                                        "line": Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                        "column": Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                    },
+                                                },
+                                            },
+                                            "path": Object {
+                                                "type": String("array"),
+                                                "items": Object {
+                                                    "oneOf": Array [
+                                                        Object {
+                                                            "type": String("string"),
+                                                        },
+                                                        Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                    ],
+                                                },
+                                            },
+                                            "extensions": Object {
+                                                "type": String("object"),
+                                            },
+                                        },
+                                        "required": Array [
+                                            String("message"),
+                                        ],
                                     },
                                 },
-                                "required": Array [
-                                    String("message"),
-                                ],
-                            },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
                         },
                         "extensions": Object {
                             "type": String("object"),
@@ -2598,63 +2710,77 @@ mod tests {
                     "type": String("object"),
                     "properties": Object {
                         "data": Object {
-                            "type": String("object"),
-                            "properties": Object {
-                                "id": Object {
-                                    "anyOf": Array [
-                                        Object {
-                                            "type": String("string"),
-                                        },
-                                        Object {
-                                            "type": String("null"),
-                                        },
-                                    ],
-                                },
-                            },
-                        },
-                        "errors": Object {
-                            "type": String("array"),
-                            "items": Object {
-                                "type": String("object"),
-                                "properties": Object {
-                                    "message": Object {
-                                        "type": String("string"),
-                                    },
-                                    "locations": Object {
-                                        "type": String("array"),
-                                        "items": Object {
-                                            "type": String("object"),
-                                            "properties": Object {
-                                                "line": Object {
-                                                    "type": String("integer"),
-                                                },
-                                                "column": Object {
-                                                    "type": String("integer"),
-                                                },
-                                            },
-                                        },
-                                    },
-                                    "path": Object {
-                                        "type": String("array"),
-                                        "items": Object {
-                                            "oneOf": Array [
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("object"),
+                                    "properties": Object {
+                                        "id": Object {
+                                            "anyOf": Array [
                                                 Object {
                                                     "type": String("string"),
                                                 },
                                                 Object {
-                                                    "type": String("integer"),
+                                                    "type": String("null"),
                                                 },
                                             ],
                                         },
                                     },
-                                    "extensions": Object {
+                                },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
+                        },
+                        "errors": Object {
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("array"),
+                                    "items": Object {
                                         "type": String("object"),
+                                        "properties": Object {
+                                            "message": Object {
+                                                "type": String("string"),
+                                            },
+                                            "locations": Object {
+                                                "type": String("array"),
+                                                "items": Object {
+                                                    "type": String("object"),
+                                                    "properties": Object {
+                                                        "line": Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                        "column": Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                    },
+                                                },
+                                            },
+                                            "path": Object {
+                                                "type": String("array"),
+                                                "items": Object {
+                                                    "oneOf": Array [
+                                                        Object {
+                                                            "type": String("string"),
+                                                        },
+                                                        Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                    ],
+                                                },
+                                            },
+                                            "extensions": Object {
+                                                "type": String("object"),
+                                            },
+                                        },
+                                        "required": Array [
+                                            String("message"),
+                                        ],
                                     },
                                 },
-                                "required": Array [
-                                    String("message"),
-                                ],
-                            },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
                         },
                         "extensions": Object {
                             "type": String("object"),
@@ -2867,63 +2993,77 @@ mod tests {
                     "type": String("object"),
                     "properties": Object {
                         "data": Object {
-                            "type": String("object"),
-                            "properties": Object {
-                                "id": Object {
-                                    "anyOf": Array [
-                                        Object {
-                                            "type": String("string"),
-                                        },
-                                        Object {
-                                            "type": String("null"),
-                                        },
-                                    ],
-                                },
-                            },
-                        },
-                        "errors": Object {
-                            "type": String("array"),
-                            "items": Object {
-                                "type": String("object"),
-                                "properties": Object {
-                                    "message": Object {
-                                        "type": String("string"),
-                                    },
-                                    "locations": Object {
-                                        "type": String("array"),
-                                        "items": Object {
-                                            "type": String("object"),
-                                            "properties": Object {
-                                                "line": Object {
-                                                    "type": String("integer"),
-                                                },
-                                                "column": Object {
-                                                    "type": String("integer"),
-                                                },
-                                            },
-                                        },
-                                    },
-                                    "path": Object {
-                                        "type": String("array"),
-                                        "items": Object {
-                                            "oneOf": Array [
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("object"),
+                                    "properties": Object {
+                                        "id": Object {
+                                            "anyOf": Array [
                                                 Object {
                                                     "type": String("string"),
                                                 },
                                                 Object {
-                                                    "type": String("integer"),
+                                                    "type": String("null"),
                                                 },
                                             ],
                                         },
                                     },
-                                    "extensions": Object {
+                                },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
+                        },
+                        "errors": Object {
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("array"),
+                                    "items": Object {
                                         "type": String("object"),
+                                        "properties": Object {
+                                            "message": Object {
+                                                "type": String("string"),
+                                            },
+                                            "locations": Object {
+                                                "type": String("array"),
+                                                "items": Object {
+                                                    "type": String("object"),
+                                                    "properties": Object {
+                                                        "line": Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                        "column": Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                    },
+                                                },
+                                            },
+                                            "path": Object {
+                                                "type": String("array"),
+                                                "items": Object {
+                                                    "oneOf": Array [
+                                                        Object {
+                                                            "type": String("string"),
+                                                        },
+                                                        Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                    ],
+                                                },
+                                            },
+                                            "extensions": Object {
+                                                "type": String("object"),
+                                            },
+                                        },
+                                        "required": Array [
+                                            String("message"),
+                                        ],
                                     },
                                 },
-                                "required": Array [
-                                    String("message"),
-                                ],
-                            },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
                         },
                         "extensions": Object {
                             "type": String("object"),
@@ -3020,63 +3160,77 @@ mod tests {
                     "type": String("object"),
                     "properties": Object {
                         "data": Object {
-                            "type": String("object"),
-                            "properties": Object {
-                                "id": Object {
-                                    "anyOf": Array [
-                                        Object {
-                                            "type": String("string"),
-                                        },
-                                        Object {
-                                            "type": String("null"),
-                                        },
-                                    ],
-                                },
-                            },
-                        },
-                        "errors": Object {
-                            "type": String("array"),
-                            "items": Object {
-                                "type": String("object"),
-                                "properties": Object {
-                                    "message": Object {
-                                        "type": String("string"),
-                                    },
-                                    "locations": Object {
-                                        "type": String("array"),
-                                        "items": Object {
-                                            "type": String("object"),
-                                            "properties": Object {
-                                                "line": Object {
-                                                    "type": String("integer"),
-                                                },
-                                                "column": Object {
-                                                    "type": String("integer"),
-                                                },
-                                            },
-                                        },
-                                    },
-                                    "path": Object {
-                                        "type": String("array"),
-                                        "items": Object {
-                                            "oneOf": Array [
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("object"),
+                                    "properties": Object {
+                                        "id": Object {
+                                            "anyOf": Array [
                                                 Object {
                                                     "type": String("string"),
                                                 },
                                                 Object {
-                                                    "type": String("integer"),
+                                                    "type": String("null"),
                                                 },
                                             ],
                                         },
                                     },
-                                    "extensions": Object {
+                                },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
+                        },
+                        "errors": Object {
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("array"),
+                                    "items": Object {
                                         "type": String("object"),
+                                        "properties": Object {
+                                            "message": Object {
+                                                "type": String("string"),
+                                            },
+                                            "locations": Object {
+                                                "type": String("array"),
+                                                "items": Object {
+                                                    "type": String("object"),
+                                                    "properties": Object {
+                                                        "line": Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                        "column": Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                    },
+                                                },
+                                            },
+                                            "path": Object {
+                                                "type": String("array"),
+                                                "items": Object {
+                                                    "oneOf": Array [
+                                                        Object {
+                                                            "type": String("string"),
+                                                        },
+                                                        Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                    ],
+                                                },
+                                            },
+                                            "extensions": Object {
+                                                "type": String("object"),
+                                            },
+                                        },
+                                        "required": Array [
+                                            String("message"),
+                                        ],
                                     },
                                 },
-                                "required": Array [
-                                    String("message"),
-                                ],
-                            },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
                         },
                         "extensions": Object {
                             "type": String("object"),
@@ -3177,63 +3331,77 @@ mod tests {
                     "type": String("object"),
                     "properties": Object {
                         "data": Object {
-                            "type": String("object"),
-                            "properties": Object {
-                                "id": Object {
-                                    "anyOf": Array [
-                                        Object {
-                                            "type": String("string"),
-                                        },
-                                        Object {
-                                            "type": String("null"),
-                                        },
-                                    ],
-                                },
-                            },
-                        },
-                        "errors": Object {
-                            "type": String("array"),
-                            "items": Object {
-                                "type": String("object"),
-                                "properties": Object {
-                                    "message": Object {
-                                        "type": String("string"),
-                                    },
-                                    "locations": Object {
-                                        "type": String("array"),
-                                        "items": Object {
-                                            "type": String("object"),
-                                            "properties": Object {
-                                                "line": Object {
-                                                    "type": String("integer"),
-                                                },
-                                                "column": Object {
-                                                    "type": String("integer"),
-                                                },
-                                            },
-                                        },
-                                    },
-                                    "path": Object {
-                                        "type": String("array"),
-                                        "items": Object {
-                                            "oneOf": Array [
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("object"),
+                                    "properties": Object {
+                                        "id": Object {
+                                            "anyOf": Array [
                                                 Object {
                                                     "type": String("string"),
                                                 },
                                                 Object {
-                                                    "type": String("integer"),
+                                                    "type": String("null"),
                                                 },
                                             ],
                                         },
                                     },
-                                    "extensions": Object {
+                                },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
+                        },
+                        "errors": Object {
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("array"),
+                                    "items": Object {
                                         "type": String("object"),
+                                        "properties": Object {
+                                            "message": Object {
+                                                "type": String("string"),
+                                            },
+                                            "locations": Object {
+                                                "type": String("array"),
+                                                "items": Object {
+                                                    "type": String("object"),
+                                                    "properties": Object {
+                                                        "line": Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                        "column": Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                    },
+                                                },
+                                            },
+                                            "path": Object {
+                                                "type": String("array"),
+                                                "items": Object {
+                                                    "oneOf": Array [
+                                                        Object {
+                                                            "type": String("string"),
+                                                        },
+                                                        Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                    ],
+                                                },
+                                            },
+                                            "extensions": Object {
+                                                "type": String("object"),
+                                            },
+                                        },
+                                        "required": Array [
+                                            String("message"),
+                                        ],
                                     },
                                 },
-                                "required": Array [
-                                    String("message"),
-                                ],
-                            },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
                         },
                         "extensions": Object {
                             "type": String("object"),
@@ -3324,63 +3492,77 @@ mod tests {
                     "type": String("object"),
                     "properties": Object {
                         "data": Object {
-                            "type": String("object"),
-                            "properties": Object {
-                                "id": Object {
-                                    "anyOf": Array [
-                                        Object {
-                                            "type": String("string"),
-                                        },
-                                        Object {
-                                            "type": String("null"),
-                                        },
-                                    ],
-                                },
-                            },
-                        },
-                        "errors": Object {
-                            "type": String("array"),
-                            "items": Object {
-                                "type": String("object"),
-                                "properties": Object {
-                                    "message": Object {
-                                        "type": String("string"),
-                                    },
-                                    "locations": Object {
-                                        "type": String("array"),
-                                        "items": Object {
-                                            "type": String("object"),
-                                            "properties": Object {
-                                                "line": Object {
-                                                    "type": String("integer"),
-                                                },
-                                                "column": Object {
-                                                    "type": String("integer"),
-                                                },
-                                            },
-                                        },
-                                    },
-                                    "path": Object {
-                                        "type": String("array"),
-                                        "items": Object {
-                                            "oneOf": Array [
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("object"),
+                                    "properties": Object {
+                                        "id": Object {
+                                            "anyOf": Array [
                                                 Object {
                                                     "type": String("string"),
                                                 },
                                                 Object {
-                                                    "type": String("integer"),
+                                                    "type": String("null"),
                                                 },
                                             ],
                                         },
                                     },
-                                    "extensions": Object {
+                                },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
+                        },
+                        "errors": Object {
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("array"),
+                                    "items": Object {
                                         "type": String("object"),
+                                        "properties": Object {
+                                            "message": Object {
+                                                "type": String("string"),
+                                            },
+                                            "locations": Object {
+                                                "type": String("array"),
+                                                "items": Object {
+                                                    "type": String("object"),
+                                                    "properties": Object {
+                                                        "line": Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                        "column": Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                    },
+                                                },
+                                            },
+                                            "path": Object {
+                                                "type": String("array"),
+                                                "items": Object {
+                                                    "oneOf": Array [
+                                                        Object {
+                                                            "type": String("string"),
+                                                        },
+                                                        Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                    ],
+                                                },
+                                            },
+                                            "extensions": Object {
+                                                "type": String("object"),
+                                            },
+                                        },
+                                        "required": Array [
+                                            String("message"),
+                                        ],
                                     },
                                 },
-                                "required": Array [
-                                    String("message"),
-                                ],
-                            },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
                         },
                         "extensions": Object {
                             "type": String("object"),
@@ -3895,64 +4077,78 @@ mod tests {
                     "type": String("object"),
                     "properties": Object {
                         "data": Object {
-                            "type": String("object"),
-                            "properties": Object {
-                                "field": Object {
-                                    "description": String("the Query.field field"),
-                                    "anyOf": Array [
-                                        Object {
-                                            "type": String("string"),
-                                        },
-                                        Object {
-                                            "type": String("null"),
-                                        },
-                                    ],
-                                },
-                            },
-                        },
-                        "errors": Object {
-                            "type": String("array"),
-                            "items": Object {
-                                "type": String("object"),
-                                "properties": Object {
-                                    "message": Object {
-                                        "type": String("string"),
-                                    },
-                                    "locations": Object {
-                                        "type": String("array"),
-                                        "items": Object {
-                                            "type": String("object"),
-                                            "properties": Object {
-                                                "line": Object {
-                                                    "type": String("integer"),
-                                                },
-                                                "column": Object {
-                                                    "type": String("integer"),
-                                                },
-                                            },
-                                        },
-                                    },
-                                    "path": Object {
-                                        "type": String("array"),
-                                        "items": Object {
-                                            "oneOf": Array [
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("object"),
+                                    "properties": Object {
+                                        "field": Object {
+                                            "description": String("the Query.field field"),
+                                            "anyOf": Array [
                                                 Object {
                                                     "type": String("string"),
                                                 },
                                                 Object {
-                                                    "type": String("integer"),
+                                                    "type": String("null"),
                                                 },
                                             ],
                                         },
                                     },
-                                    "extensions": Object {
+                                },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
+                        },
+                        "errors": Object {
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("array"),
+                                    "items": Object {
                                         "type": String("object"),
+                                        "properties": Object {
+                                            "message": Object {
+                                                "type": String("string"),
+                                            },
+                                            "locations": Object {
+                                                "type": String("array"),
+                                                "items": Object {
+                                                    "type": String("object"),
+                                                    "properties": Object {
+                                                        "line": Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                        "column": Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                    },
+                                                },
+                                            },
+                                            "path": Object {
+                                                "type": String("array"),
+                                                "items": Object {
+                                                    "oneOf": Array [
+                                                        Object {
+                                                            "type": String("string"),
+                                                        },
+                                                        Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                    ],
+                                                },
+                                            },
+                                            "extensions": Object {
+                                                "type": String("object"),
+                                            },
+                                        },
+                                        "required": Array [
+                                            String("message"),
+                                        ],
                                     },
                                 },
-                                "required": Array [
-                                    String("message"),
-                                ],
-                            },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
                         },
                         "extensions": Object {
                             "type": String("object"),
@@ -4036,63 +4232,77 @@ mod tests {
                     "type": String("object"),
                     "properties": Object {
                         "data": Object {
-                            "type": String("object"),
-                            "properties": Object {
-                                "id": Object {
-                                    "anyOf": Array [
-                                        Object {
-                                            "type": String("string"),
-                                        },
-                                        Object {
-                                            "type": String("null"),
-                                        },
-                                    ],
-                                },
-                            },
-                        },
-                        "errors": Object {
-                            "type": String("array"),
-                            "items": Object {
-                                "type": String("object"),
-                                "properties": Object {
-                                    "message": Object {
-                                        "type": String("string"),
-                                    },
-                                    "locations": Object {
-                                        "type": String("array"),
-                                        "items": Object {
-                                            "type": String("object"),
-                                            "properties": Object {
-                                                "line": Object {
-                                                    "type": String("integer"),
-                                                },
-                                                "column": Object {
-                                                    "type": String("integer"),
-                                                },
-                                            },
-                                        },
-                                    },
-                                    "path": Object {
-                                        "type": String("array"),
-                                        "items": Object {
-                                            "oneOf": Array [
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("object"),
+                                    "properties": Object {
+                                        "id": Object {
+                                            "anyOf": Array [
                                                 Object {
                                                     "type": String("string"),
                                                 },
                                                 Object {
-                                                    "type": String("integer"),
+                                                    "type": String("null"),
                                                 },
                                             ],
                                         },
                                     },
-                                    "extensions": Object {
+                                },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
+                        },
+                        "errors": Object {
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("array"),
+                                    "items": Object {
                                         "type": String("object"),
+                                        "properties": Object {
+                                            "message": Object {
+                                                "type": String("string"),
+                                            },
+                                            "locations": Object {
+                                                "type": String("array"),
+                                                "items": Object {
+                                                    "type": String("object"),
+                                                    "properties": Object {
+                                                        "line": Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                        "column": Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                    },
+                                                },
+                                            },
+                                            "path": Object {
+                                                "type": String("array"),
+                                                "items": Object {
+                                                    "oneOf": Array [
+                                                        Object {
+                                                            "type": String("string"),
+                                                        },
+                                                        Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                    ],
+                                                },
+                                            },
+                                            "extensions": Object {
+                                                "type": String("object"),
+                                            },
+                                        },
+                                        "required": Array [
+                                            String("message"),
+                                        ],
                                     },
                                 },
-                                "required": Array [
-                                    String("message"),
-                                ],
-                            },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
                         },
                         "extensions": Object {
                             "type": String("object"),
@@ -4807,63 +5017,77 @@ mod tests {
                     "type": String("object"),
                     "properties": Object {
                         "data": Object {
-                            "type": String("object"),
-                            "properties": Object {
-                                "id": Object {
-                                    "anyOf": Array [
-                                        Object {
-                                            "type": String("string"),
-                                        },
-                                        Object {
-                                            "type": String("null"),
-                                        },
-                                    ],
-                                },
-                            },
-                        },
-                        "errors": Object {
-                            "type": String("array"),
-                            "items": Object {
-                                "type": String("object"),
-                                "properties": Object {
-                                    "message": Object {
-                                        "type": String("string"),
-                                    },
-                                    "locations": Object {
-                                        "type": String("array"),
-                                        "items": Object {
-                                            "type": String("object"),
-                                            "properties": Object {
-                                                "line": Object {
-                                                    "type": String("integer"),
-                                                },
-                                                "column": Object {
-                                                    "type": String("integer"),
-                                                },
-                                            },
-                                        },
-                                    },
-                                    "path": Object {
-                                        "type": String("array"),
-                                        "items": Object {
-                                            "oneOf": Array [
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("object"),
+                                    "properties": Object {
+                                        "id": Object {
+                                            "anyOf": Array [
                                                 Object {
                                                     "type": String("string"),
                                                 },
                                                 Object {
-                                                    "type": String("integer"),
+                                                    "type": String("null"),
                                                 },
                                             ],
                                         },
                                     },
-                                    "extensions": Object {
+                                },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
+                        },
+                        "errors": Object {
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("array"),
+                                    "items": Object {
                                         "type": String("object"),
+                                        "properties": Object {
+                                            "message": Object {
+                                                "type": String("string"),
+                                            },
+                                            "locations": Object {
+                                                "type": String("array"),
+                                                "items": Object {
+                                                    "type": String("object"),
+                                                    "properties": Object {
+                                                        "line": Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                        "column": Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                    },
+                                                },
+                                            },
+                                            "path": Object {
+                                                "type": String("array"),
+                                                "items": Object {
+                                                    "oneOf": Array [
+                                                        Object {
+                                                            "type": String("string"),
+                                                        },
+                                                        Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                    ],
+                                                },
+                                            },
+                                            "extensions": Object {
+                                                "type": String("object"),
+                                            },
+                                        },
+                                        "required": Array [
+                                            String("message"),
+                                        ],
                                     },
                                 },
-                                "required": Array [
-                                    String("message"),
-                                ],
-                            },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
                         },
                         "extensions": Object {
                             "type": String("object"),
@@ -5024,63 +5248,77 @@ mod tests {
                     "type": String("object"),
                     "properties": Object {
                         "data": Object {
-                            "type": String("object"),
-                            "properties": Object {
-                                "id": Object {
-                                    "anyOf": Array [
-                                        Object {
-                                            "type": String("string"),
-                                        },
-                                        Object {
-                                            "type": String("null"),
-                                        },
-                                    ],
-                                },
-                            },
-                        },
-                        "errors": Object {
-                            "type": String("array"),
-                            "items": Object {
-                                "type": String("object"),
-                                "properties": Object {
-                                    "message": Object {
-                                        "type": String("string"),
-                                    },
-                                    "locations": Object {
-                                        "type": String("array"),
-                                        "items": Object {
-                                            "type": String("object"),
-                                            "properties": Object {
-                                                "line": Object {
-                                                    "type": String("integer"),
-                                                },
-                                                "column": Object {
-                                                    "type": String("integer"),
-                                                },
-                                            },
-                                        },
-                                    },
-                                    "path": Object {
-                                        "type": String("array"),
-                                        "items": Object {
-                                            "oneOf": Array [
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("object"),
+                                    "properties": Object {
+                                        "id": Object {
+                                            "anyOf": Array [
                                                 Object {
                                                     "type": String("string"),
                                                 },
                                                 Object {
-                                                    "type": String("integer"),
+                                                    "type": String("null"),
                                                 },
                                             ],
                                         },
                                     },
-                                    "extensions": Object {
+                                },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
+                        },
+                        "errors": Object {
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("array"),
+                                    "items": Object {
                                         "type": String("object"),
+                                        "properties": Object {
+                                            "message": Object {
+                                                "type": String("string"),
+                                            },
+                                            "locations": Object {
+                                                "type": String("array"),
+                                                "items": Object {
+                                                    "type": String("object"),
+                                                    "properties": Object {
+                                                        "line": Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                        "column": Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                    },
+                                                },
+                                            },
+                                            "path": Object {
+                                                "type": String("array"),
+                                                "items": Object {
+                                                    "oneOf": Array [
+                                                        Object {
+                                                            "type": String("string"),
+                                                        },
+                                                        Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                    ],
+                                                },
+                                            },
+                                            "extensions": Object {
+                                                "type": String("object"),
+                                            },
+                                        },
+                                        "required": Array [
+                                            String("message"),
+                                        ],
                                     },
                                 },
-                                "required": Array [
-                                    String("message"),
-                                ],
-                            },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
                         },
                         "extensions": Object {
                             "type": String("object"),
@@ -5245,63 +5483,77 @@ mod tests {
                         "type": String("object"),
                         "properties": Object {
                             "data": Object {
-                                "type": String("object"),
-                                "properties": Object {
-                                    "id": Object {
-                                        "anyOf": Array [
-                                            Object {
-                                                "type": String("string"),
-                                            },
-                                            Object {
-                                                "type": String("null"),
-                                            },
-                                        ],
-                                    },
-                                },
-                            },
-                            "errors": Object {
-                                "type": String("array"),
-                                "items": Object {
-                                    "type": String("object"),
-                                    "properties": Object {
-                                        "message": Object {
-                                            "type": String("string"),
-                                        },
-                                        "locations": Object {
-                                            "type": String("array"),
-                                            "items": Object {
-                                                "type": String("object"),
-                                                "properties": Object {
-                                                    "line": Object {
-                                                        "type": String("integer"),
-                                                    },
-                                                    "column": Object {
-                                                        "type": String("integer"),
-                                                    },
-                                                },
-                                            },
-                                        },
-                                        "path": Object {
-                                            "type": String("array"),
-                                            "items": Object {
-                                                "oneOf": Array [
+                                "anyOf": Array [
+                                    Object {
+                                        "type": String("object"),
+                                        "properties": Object {
+                                            "id": Object {
+                                                "anyOf": Array [
                                                     Object {
                                                         "type": String("string"),
                                                     },
                                                     Object {
-                                                        "type": String("integer"),
+                                                        "type": String("null"),
                                                     },
                                                 ],
                                             },
                                         },
-                                        "extensions": Object {
+                                    },
+                                    Object {
+                                        "type": String("null"),
+                                    },
+                                ],
+                            },
+                            "errors": Object {
+                                "anyOf": Array [
+                                    Object {
+                                        "type": String("array"),
+                                        "items": Object {
                                             "type": String("object"),
+                                            "properties": Object {
+                                                "message": Object {
+                                                    "type": String("string"),
+                                                },
+                                                "locations": Object {
+                                                    "type": String("array"),
+                                                    "items": Object {
+                                                        "type": String("object"),
+                                                        "properties": Object {
+                                                            "line": Object {
+                                                                "type": String("integer"),
+                                                            },
+                                                            "column": Object {
+                                                                "type": String("integer"),
+                                                            },
+                                                        },
+                                                    },
+                                                },
+                                                "path": Object {
+                                                    "type": String("array"),
+                                                    "items": Object {
+                                                        "oneOf": Array [
+                                                            Object {
+                                                                "type": String("string"),
+                                                            },
+                                                            Object {
+                                                                "type": String("integer"),
+                                                            },
+                                                        ],
+                                                    },
+                                                },
+                                                "extensions": Object {
+                                                    "type": String("object"),
+                                                },
+                                            },
+                                            "required": Array [
+                                                String("message"),
+                                            ],
                                         },
                                     },
-                                    "required": Array [
-                                        String("message"),
-                                    ],
-                                },
+                                    Object {
+                                        "type": String("null"),
+                                    },
+                                ],
                             },
                             "extensions": Object {
                                 "type": String("object"),
@@ -5381,63 +5633,77 @@ mod tests {
                         "type": String("object"),
                         "properties": Object {
                             "data": Object {
-                                "type": String("object"),
-                                "properties": Object {
-                                    "id": Object {
-                                        "anyOf": Array [
-                                            Object {
-                                                "type": String("string"),
-                                            },
-                                            Object {
-                                                "type": String("null"),
-                                            },
-                                        ],
-                                    },
-                                },
-                            },
-                            "errors": Object {
-                                "type": String("array"),
-                                "items": Object {
-                                    "type": String("object"),
-                                    "properties": Object {
-                                        "message": Object {
-                                            "type": String("string"),
-                                        },
-                                        "locations": Object {
-                                            "type": String("array"),
-                                            "items": Object {
-                                                "type": String("object"),
-                                                "properties": Object {
-                                                    "line": Object {
-                                                        "type": String("integer"),
-                                                    },
-                                                    "column": Object {
-                                                        "type": String("integer"),
-                                                    },
-                                                },
-                                            },
-                                        },
-                                        "path": Object {
-                                            "type": String("array"),
-                                            "items": Object {
-                                                "oneOf": Array [
+                                "anyOf": Array [
+                                    Object {
+                                        "type": String("object"),
+                                        "properties": Object {
+                                            "id": Object {
+                                                "anyOf": Array [
                                                     Object {
                                                         "type": String("string"),
                                                     },
                                                     Object {
-                                                        "type": String("integer"),
+                                                        "type": String("null"),
                                                     },
                                                 ],
                                             },
                                         },
-                                        "extensions": Object {
+                                    },
+                                    Object {
+                                        "type": String("null"),
+                                    },
+                                ],
+                            },
+                            "errors": Object {
+                                "anyOf": Array [
+                                    Object {
+                                        "type": String("array"),
+                                        "items": Object {
                                             "type": String("object"),
+                                            "properties": Object {
+                                                "message": Object {
+                                                    "type": String("string"),
+                                                },
+                                                "locations": Object {
+                                                    "type": String("array"),
+                                                    "items": Object {
+                                                        "type": String("object"),
+                                                        "properties": Object {
+                                                            "line": Object {
+                                                                "type": String("integer"),
+                                                            },
+                                                            "column": Object {
+                                                                "type": String("integer"),
+                                                            },
+                                                        },
+                                                    },
+                                                },
+                                                "path": Object {
+                                                    "type": String("array"),
+                                                    "items": Object {
+                                                        "oneOf": Array [
+                                                            Object {
+                                                                "type": String("string"),
+                                                            },
+                                                            Object {
+                                                                "type": String("integer"),
+                                                            },
+                                                        ],
+                                                    },
+                                                },
+                                                "extensions": Object {
+                                                    "type": String("object"),
+                                                },
+                                            },
+                                            "required": Array [
+                                                String("message"),
+                                            ],
                                         },
                                     },
-                                    "required": Array [
-                                        String("message"),
-                                    ],
-                                },
+                                    Object {
+                                        "type": String("null"),
+                                    },
+                                ],
                             },
                             "extensions": Object {
                                 "type": String("object"),
@@ -5517,63 +5783,77 @@ mod tests {
                     "type": String("object"),
                     "properties": Object {
                         "data": Object {
-                            "type": String("object"),
-                            "properties": Object {
-                                "id": Object {
-                                    "anyOf": Array [
-                                        Object {
-                                            "type": String("string"),
-                                        },
-                                        Object {
-                                            "type": String("null"),
-                                        },
-                                    ],
-                                },
-                            },
-                        },
-                        "errors": Object {
-                            "type": String("array"),
-                            "items": Object {
-                                "type": String("object"),
-                                "properties": Object {
-                                    "message": Object {
-                                        "type": String("string"),
-                                    },
-                                    "locations": Object {
-                                        "type": String("array"),
-                                        "items": Object {
-                                            "type": String("object"),
-                                            "properties": Object {
-                                                "line": Object {
-                                                    "type": String("integer"),
-                                                },
-                                                "column": Object {
-                                                    "type": String("integer"),
-                                                },
-                                            },
-                                        },
-                                    },
-                                    "path": Object {
-                                        "type": String("array"),
-                                        "items": Object {
-                                            "oneOf": Array [
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("object"),
+                                    "properties": Object {
+                                        "id": Object {
+                                            "anyOf": Array [
                                                 Object {
                                                     "type": String("string"),
                                                 },
                                                 Object {
-                                                    "type": String("integer"),
+                                                    "type": String("null"),
                                                 },
                                             ],
                                         },
                                     },
-                                    "extensions": Object {
+                                },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
+                        },
+                        "errors": Object {
+                            "anyOf": Array [
+                                Object {
+                                    "type": String("array"),
+                                    "items": Object {
                                         "type": String("object"),
+                                        "properties": Object {
+                                            "message": Object {
+                                                "type": String("string"),
+                                            },
+                                            "locations": Object {
+                                                "type": String("array"),
+                                                "items": Object {
+                                                    "type": String("object"),
+                                                    "properties": Object {
+                                                        "line": Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                        "column": Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                    },
+                                                },
+                                            },
+                                            "path": Object {
+                                                "type": String("array"),
+                                                "items": Object {
+                                                    "oneOf": Array [
+                                                        Object {
+                                                            "type": String("string"),
+                                                        },
+                                                        Object {
+                                                            "type": String("integer"),
+                                                        },
+                                                    ],
+                                                },
+                                            },
+                                            "extensions": Object {
+                                                "type": String("object"),
+                                            },
+                                        },
+                                        "required": Array [
+                                            String("message"),
+                                        ],
                                     },
                                 },
-                                "required": Array [
-                                    String("message"),
-                                ],
-                            },
+                                Object {
+                                    "type": String("null"),
+                                },
+                            ],
                         },
                         "extensions": Object {
                             "type": String("object"),

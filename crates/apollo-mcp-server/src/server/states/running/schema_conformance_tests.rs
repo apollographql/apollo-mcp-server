@@ -118,10 +118,10 @@ fn check_tool(tool: &Value) {
         assert!(conditional[keyword].is_object(), "missing {keyword}");
     }
     assert!(
-        tool["outputSchema"]["properties"]["data"]["properties"]["search"]["items"]["allOf"][1]["anyOf"]
+        tool["outputSchema"]["properties"]["data"]["anyOf"][0]["properties"]["search"]["items"]["allOf"][1]["anyOf"]
             .is_array(), "union members need alternatives"
     );
-    assert!(tool["outputSchema"]["properties"]["errors"]["items"]["properties"]["path"]["items"]["oneOf"].is_array(), "error paths accept string or integer segments");
+    assert!(tool["outputSchema"]["properties"]["errors"]["anyOf"][0]["items"]["properties"]["path"]["items"]["oneOf"].is_array(), "error paths accept string or integer segments");
     let input = validator(&tool["inputSchema"]);
     let output = validator(&tool["outputSchema"]);
     let valid_input = json!({"filter": {"status": "OPEN", "matrix": [[1, 2], []],
@@ -202,6 +202,11 @@ fn check_tool(tool: &Value) {
         assert!(!output.is_valid(&invalid), "accepted invalid {pointer}");
     }
     assert!(output.is_valid(&json!({"errors": [{"message": "failed", "path": ["search", 0]}]})));
+    assert!(
+        output.is_valid(
+            &json!({"data": null, "errors": [{"message": "failed", "path": ["search"]}]})
+        )
+    );
     assert!(!output.is_valid(&json!({"errors": [{"message": "failed", "path": [false]}]})));
 }
 
