@@ -257,6 +257,13 @@ jobs:
           path: artifacts
           merge-multiple: true
 
+      - name: Generate checksums
+        working-directory: artifacts
+        run: |
+          sha256sum -- * > ../sha256sums.txt
+          mv ../sha256sums.txt .
+          cat sha256sums.txt
+
       - name: Configure Git
         run: |
           git config --global user.name GitHub Actions
