@@ -61,6 +61,7 @@ impl Execute {
     pub fn new(mutation_mode: MutationMode, description_hint: Option<&str>) -> Self {
         Self::build(
             EXECUTE_TOOL_NAME,
+            "Execute GraphQL operation",
             "Execute a GraphQL operation.",
             true,
             mutation_mode == MutationMode::All,
@@ -73,6 +74,7 @@ impl Execute {
     pub fn query(description_hint: Option<&str>) -> Self {
         Self::build(
             EXECUTE_QUERY_TOOL_NAME,
+            "Execute GraphQL query",
             "Execute a GraphQL query. Mutations are not allowed.",
             true,
             false,
@@ -85,6 +87,7 @@ impl Execute {
     pub fn mutation(description_hint: Option<&str>) -> Self {
         Self::build(
             EXECUTE_MUTATION_TOOL_NAME,
+            "Execute GraphQL mutation",
             "Execute a GraphQL mutation. Queries are not allowed.",
             false,
             true,
@@ -101,6 +104,7 @@ impl Execute {
 
     fn build(
         name: &'static str,
+        title: &str,
         summary: &str,
         allows_queries: bool,
         allows_mutations: bool,
@@ -120,7 +124,10 @@ impl Execute {
             allows_queries,
             allows_mutations,
             rejection,
-            tool: Tool::new(name, description, schema_from_type!(Input)).annotate(annotations),
+            tool: super::titled(
+                Tool::new(name, description, schema_from_type!(Input)).annotate(annotations),
+                title,
+            ),
         }
     }
 }
@@ -346,6 +353,19 @@ mod tests {
 
         let result = Executable::variables(&execute, input);
         assert!(matches!(result, Err(ValidationError(msg)) if msg.contains("Invalid variables")));
+    }
+
+    #[rstest]
+    #[case::query(Execute::query(None), "Execute GraphQL query")]
+    #[case::mutation(Execute::mutation(None), "Execute GraphQL mutation")]
+    fn split_execute_tools_have_titles(#[case] execute: Execute, #[case] title: &str) {
+        let tool = execute.tool;
+
+        let annotated = tool.annotations.and_then(|annotations| annotations.title);
+        assert_eq!(
+            (tool.title.as_deref(), annotated.as_deref()),
+            (Some(title), Some(title))
+        );
     }
 
     // Only `MutationMode::All` permits ad hoc mutations, so only it makes `execute` writable.

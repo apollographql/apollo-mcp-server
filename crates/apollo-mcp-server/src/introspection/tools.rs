@@ -6,7 +6,14 @@ pub(crate) mod introspect;
 pub(crate) mod search;
 pub(crate) mod validate;
 
-use rmcp::model::ToolAnnotations;
+use rmcp::model::{Tool, ToolAnnotations};
+
+/// Gives a built-in tool its display name. The name goes in both places the protocol has for
+/// it, because clients older than protocol `2025-06-18` read only `annotations.title`.
+pub(crate) fn titled(mut tool: Tool, title: &str) -> Tool {
+    tool.annotations.get_or_insert_default().title = Some(title.to_string());
+    tool.with_title(title)
+}
 
 /// Annotations for built-in tools that only inspect local schema state.
 ///

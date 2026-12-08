@@ -4086,6 +4086,36 @@ mod tests {
         }
 
         #[tokio::test]
+        #[rstest]
+        #[case::introspect(INTROSPECT_TOOL_NAME, "Introspect GraphQL schema")]
+        #[case::search(SEARCH_TOOL_NAME, "Search GraphQL schema")]
+        #[case::validate(VALIDATE_TOOL_NAME, "Validate GraphQL operation")]
+        #[case::explorer(EXPLORER_TOOL_NAME, "Open in Apollo Explorer")]
+        #[case::execute(EXECUTE_TOOL_NAME, "Execute GraphQL operation")]
+        async fn builtin_tools_expose_titles_in_tools_list(
+            #[case] tool_name: &str,
+            #[case] title: &str,
+        ) {
+            let running = running_with_builtin_tools();
+
+            let result = running
+                .list_tools_impl(Extensions::new(), PeerContext::default())
+                .await
+                .unwrap();
+
+            let tool = result
+                .tools
+                .iter()
+                .find(|tool| tool.name == tool_name)
+                .unwrap_or_else(|| panic!("{tool_name} should appear in tools/list"));
+            let annotated = tool.annotations.as_ref().and_then(|a| a.title.as_deref());
+            assert_eq!(
+                (tool.title.as_deref(), annotated),
+                (Some(title), Some(title))
+            );
+        }
+
+        #[tokio::test]
         async fn list_tools_with_valid_app_parameter() {
             let running = running_with_apps(
                 AppResource::Single(AppResourceSource::Local("test".to_string())),

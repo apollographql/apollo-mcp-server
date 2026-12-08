@@ -39,8 +39,11 @@ impl Validate {
         let description = append_description_hint(default_description, description_hint);
         Self {
             schema,
-            tool: Tool::new(VALIDATE_TOOL_NAME, description, schema_from_type!(Input))
-                .annotate(super::schema_lookup_annotations()),
+            tool: super::titled(
+                Tool::new(VALIDATE_TOOL_NAME, description, schema_from_type!(Input))
+                    .annotate(super::schema_lookup_annotations()),
+                "Validate GraphQL operation",
+            ),
         }
     }
 
