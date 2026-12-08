@@ -1089,6 +1089,7 @@ mod tests {
             &HashMap::new(),
             None,
         )
+        .unwrap()
         .into();
 
         assert_eq!(

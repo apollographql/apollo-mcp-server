@@ -21,7 +21,7 @@ use crate::{
     health::HealthCheckConfig,
     operations::{AnnotationOverrides, MutationMode, ParamHeaders},
     scope_requirements::OperationRequiredScopes,
-    server_info::ServerInfoConfig,
+    server_info::{IconConfig, ServerInfoConfig},
 };
 
 use super::{ConfigReloader, Server, ServerEvent, Transport};
@@ -86,6 +86,7 @@ struct Config {
     descriptions: HashMap<String, String>,
     annotations: HashMap<String, AnnotationOverrides>,
     param_headers: HashMap<String, ParamHeaders>,
+    tool_icons: HashMap<String, Vec<IconConfig>>,
     required_scopes: HashMap<String, OperationRequiredScopes>,
     search_leaf_depth: usize,
     index_memory_bytes: usize,
@@ -147,6 +148,7 @@ impl StateMachine {
                 descriptions: server.descriptions,
                 annotations: server.annotations,
                 param_headers: server.param_headers,
+                tool_icons: server.tool_icons,
                 required_scopes: server.required_scopes,
                 search_leaf_depth: server.search_leaf_depth,
                 index_memory_bytes: server.index_memory_bytes,
@@ -632,6 +634,7 @@ mod tests {
             descriptions: HashMap::new(),
             annotations: HashMap::new(),
             param_headers: HashMap::new(),
+            tool_icons: HashMap::new(),
             health_check: None,
             server_info: ServerInfoConfig::default(),
             instructions: None,
@@ -682,6 +685,7 @@ mod tests {
             descriptions: HashMap::new(),
             annotations: HashMap::new(),
             param_headers: HashMap::new(),
+            tool_icons: HashMap::new(),
             required_scopes: HashMap::new(),
             search_leaf_depth: 5,
             index_memory_bytes: 1024 * 1024,

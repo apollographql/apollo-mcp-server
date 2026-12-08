@@ -365,6 +365,27 @@ These overrides apply to tools generated from your GraphQL operations. The serve
 
 For more details on MCP tool annotations, see the [MCP specification](https://modelcontextprotocol.io/specification/2025-11-25/server/tools).
 
+### Config-level icons
+
+MCP clients can display an icon next to a tool. To advertise icons for a tool, add an `icons` map under the `overrides` config key. Each entry maps a tool name to a list of icons, so you can supply several sizes or themes and let the client pick.
+
+```yaml title="Config with tool icons" {4-12}
+operations:
+  source: local
+  paths: [./operations]
+overrides:
+  icons:
+    GetAlerts:
+      - src: "https://example.com/icons/alerts.svg"
+        mime_type: "image/svg+xml"
+        sizes: ["any"]
+      - src: "https://example.com/icons/alerts-dark.png"
+        sizes: ["48x48"]
+        theme: dark
+```
+
+Keys must exactly match the MCP tool name, so the map also works for the built-in tools (`introspect`, `search`, `validate`, `execute`, and `explorer`). If you [split `execute`](#separate-tools-for-reads-and-writes), `execute_query` and `execute_mutation` use the icons of the `execute` entry unless they have their own. Tools without an entry advertise no icon. Each icon accepts the same fields as a [server icon](/apollo-mcp-server/config-file#icon).
+
 ### Config-level parameter headers
 
 A proxy or gateway in front of Apollo MCP Server sometimes needs a tool argument, such as a tenant or workflow ID, to route, meter, or authorize a request. To let it read the value from an HTTP header instead of the JSON-RPC body, add a `param_headers` map under the `overrides` config key. Each entry maps an operation name to its variables (without `$`) and the header name for each one.
