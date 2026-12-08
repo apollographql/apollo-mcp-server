@@ -22,7 +22,7 @@ To implement authorization, you need an [OAuth 2.1-compliant](https://oauth.net/
 - **Audience**: Identifies the intended recipient of the token, typically a resource server or API. Represented by the `aud` claim in the JWT.
 - **Scopes**: The scopes that the client will request. These scopes define the permissions granted to the client when it accesses the API.
 
-Apollo MCP Server validates signed JWT bearer access tokens; it doesn't support opaque access tokens. Each JWT must contain a `kid` header, as well as `exp` and `sub` claims. The token must also contain an `aud` claim unless you enable `allow_any_audience`, as well as an `iss` claim when you configure `issuers`. The identity provider must expose RFC 8414 or OpenID Connect discovery metadata containing `issuer` and `jwks_uri`, and the selected JWK must identify a supported signing algorithm, either directly or through the [documented discovery fallback](#jwks-that-omit-alg).
+Apollo MCP Server validates signed JWT bearer access tokens by default. To accept opaque access tokens instead, see [Validate opaque access tokens](#validate-opaque-access-tokens). Each JWT must contain a `kid` header, as well as `exp` and `sub` claims. The token must also contain an `aud` claim unless you enable `allow_any_audience`, as well as an `iss` claim when you configure `issuers`. The identity provider must expose RFC 8414 or OpenID Connect discovery metadata containing `issuer` and `jwks_uri`, and the selected JWK must identify a supported signing algorithm, either directly or through the [documented discovery fallback](#jwks-that-omit-alg).
 
 Then, you [configure the MCP server with `auth` settings](/apollo-mcp-server/config-file#auth) and the [GraphOS Router for JWT authentication](/graphos/routing/security/jwt) using those IdP values.
 
@@ -402,11 +402,51 @@ transport:
       X-Custom-Header: custom-value
 ```
 
-These headers are sent with every request the server makes to discover authorization server metadata and fetch JSON Web Key Sets (JWKS). They are _not_ sent to downstream GraphQL APIs.
+These headers are sent with every request the server makes to discover authorization server metadata, fetch JSON Web Key Sets (JWKS), and introspect tokens. They are _not_ sent to downstream GraphQL APIs.
 
 ## JWKs that omit `alg`
 
 Some identity providers (Microsoft Entra ID, Azure AD B2C, AWS Cognito, and Ping Identity) intentionally omit the `alg` field from JSON Web Keys, which is [optional per RFC 7517](https://datatracker.ietf.org/doc/html/rfc7517#section-4.4). When a JWK omits `alg`, Apollo MCP Server uses `id_token_signing_alg_values_supported` from the authorization server's discovery document if it contains exactly one supported algorithm. The key is rejected if that field is empty, contains multiple values, or contains an unsupported value.
+
+## Validate opaque access tokens
+
+Some authorization servers issue opaque access tokens instead of JWTs, for example Okta's org authorization server. Apollo MCP Server can validate these with [OAuth 2.0 Token Introspection (RFC 7662)](https://datatracker.ietf.org/doc/html/rfc7662). Set `introspection` with the client credentials the server uses to call the introspection endpoint:
+
+```yaml title="mcp.yaml"
+transport:
+  type: streamable_http
+  auth:
+    servers:
+      - https://idp.example.com/oauth2
+    audiences:
+      - mcp-server
+    resource: https://mcp.example.com/mcp
+    scopes:
+      - read
+    introspection:
+      client_id: ${env.INTROSPECTION_CLIENT_ID}
+      client_secret: ${env.INTROSPECTION_CLIENT_SECRET}
+      auth_method: client_secret_basic # or client_secret_post
+```
+
+With `introspection` set, every token is introspected, and JWTs are not validated locally.
+
+**Requirements:**
+
+- `servers` must list exactly one authorization server. An opaque token doesn't say which server issued it.
+- The server's discovery metadata must contain `issuer` and `introspection_endpoint`.
+
+**Validation:** Apollo MCP Server rejects the token unless the response has `active: true` and a `sub`. The response must also pass the same checks as a JWT:
+
+- `aud` must match `audiences`, unless you enable `allow_any_audience`.
+- `iss` must match `issuers` and the server's advertised issuer, when you configure `issuers`.
+- `exp`, when present, must not be in the past, allowing 60 seconds for clock skew.
+- `token_type`, when present, must be `Bearer`. This rejects refresh tokens.
+- `scope` is checked against `scopes` and [per-operation scope requirements](#per-operation-scope-requirements).
+
+If the introspection request fails or times out (`discovery_timeout`), the token is rejected with `401 Unauthorized`.
+
+**Caching:** An active result is cached for 60 seconds, or until `exp` if that comes sooner. A token revoked at the authorization server can keep working for up to 60 seconds. Cache entries are keyed by a SHA-256 hash of the token, and the raw token is never stored. Concurrent requests with the same token share one introspection call. Inactive results aren't cached; the [authentication rate limit](#limit-authentication-rates) bounds how often one client can retry them.
 
 ## Skipping token validation
 

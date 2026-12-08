@@ -8,6 +8,7 @@ use futures::future::{BoxFuture, Shared};
 use jsonwebtoken::jwk::KeyAlgorithm;
 use jwks::{Jwk, Jwks, JwksError};
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use tracing::{debug, error, info, trace, warn};
 use url::Url;
 
@@ -165,7 +166,7 @@ impl<'a> NetworkedKeyResolver<'a> {
     ) -> InflightFetch {
         async move {
             let entry = async {
-                let metadata = discover_metadata(&client, &server, discovery_timeout).await?;
+                let metadata = discover_metadata::<DiscoveryMetadata>(&client, &server, discovery_timeout).await?;
                 if !issuer_matches(&server, &metadata.issuer) {
                     warn!(
                         server = %server,
@@ -313,7 +314,7 @@ struct DiscoveryMetadata {
 /// parsed URLs so equivalent forms like `https://issuer.example.com` and
 /// `https://issuer.example.com/` match. A `metadata.issuer` that fails to parse
 /// as a URL is rejected.
-fn issuer_matches(server: &Url, advertised_issuer: &str) -> bool {
+pub(super) fn issuer_matches(server: &Url, advertised_issuer: &str) -> bool {
     let Ok(mut advertised) = Url::parse(advertised_issuer) else {
         return false;
     };
@@ -327,12 +328,13 @@ fn issuer_matches(server: &Url, advertised_issuer: &str) -> bool {
     expected == advertised
 }
 
-/// Fetches the discovery document, trying each well-known URL in priority order.
-async fn discover_metadata(
+/// Fetches the discovery document, trying each well-known URL in priority order,
+/// and reads the fields `T` declares.
+pub(super) async fn discover_metadata<T: DeserializeOwned>(
     client: &reqwest::Client,
     issuer: &Url,
     timeout: Duration,
-) -> Option<DiscoveryMetadata> {
+) -> Option<T> {
     let Ok(urls) = build_discovery_urls(issuer)
         .inspect_err(|e| warn!(error = %e, "Failed to build discovery URLs"))
     else {
@@ -346,7 +348,7 @@ async fn discover_metadata(
                 .send()
                 .await?
                 .error_for_status()?
-                .json::<DiscoveryMetadata>()
+                .json::<T>()
                 .await
         };
 
@@ -611,7 +613,8 @@ mod tests {
         let client = reqwest::Client::new();
         let issuer = Url::parse(&server.url()).expect("mock server URL should be valid");
 
-        let result = discover_metadata(&client, &issuer, Duration::from_secs(5)).await;
+        let result =
+            discover_metadata::<DiscoveryMetadata>(&client, &issuer, Duration::from_secs(5)).await;
 
         discovery_mock.assert();
         let metadata = result.expect("discovery should succeed");
@@ -650,7 +653,8 @@ mod tests {
         let client = reqwest::Client::new();
         let issuer = Url::parse(&server.url()).expect("mock server URL should be valid");
 
-        let result = discover_metadata(&client, &issuer, Duration::from_secs(5)).await;
+        let result =
+            discover_metadata::<DiscoveryMetadata>(&client, &issuer, Duration::from_secs(5)).await;
 
         fail_mock.assert();
         oidc_mock.assert();
@@ -678,7 +682,8 @@ mod tests {
         let client = reqwest::Client::new();
         let issuer = Url::parse(&server.url()).expect("mock server URL should be valid");
 
-        let result = discover_metadata(&client, &issuer, Duration::from_secs(5)).await;
+        let result =
+            discover_metadata::<DiscoveryMetadata>(&client, &issuer, Duration::from_secs(5)).await;
 
         fail_mock1.assert();
         fail_mock2.assert();
@@ -705,7 +710,8 @@ mod tests {
         let client = reqwest::Client::new();
         let issuer = Url::parse(&server.url()).expect("mock server URL should be valid");
 
-        let result = discover_metadata(&client, &issuer, Duration::from_secs(5)).await;
+        let result =
+            discover_metadata::<DiscoveryMetadata>(&client, &issuer, Duration::from_secs(5)).await;
 
         mock.assert();
         let metadata = result.expect("discovery should succeed");

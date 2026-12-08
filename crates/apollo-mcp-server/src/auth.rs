@@ -34,6 +34,7 @@ use crate::apps::app_param_from_query;
 use crate::scope_requirements::OperationRequiredScopes;
 use crate::trusted_proxies::TrustedProxies;
 
+mod introspection;
 mod log_throttle;
 mod networked_key_resolver;
 mod protected_resource;
@@ -41,6 +42,8 @@ mod rate_limit;
 mod valid_token;
 mod www_authenticate;
 
+pub use introspection::IntrospectionConfig;
+use introspection::Introspector;
 use protected_resource::ProtectedResource;
 pub use rate_limit::RateLimitConfig;
 pub(crate) use valid_token::{Principal, ValidToken};
@@ -111,6 +114,11 @@ pub enum TlsConfigError {
          and list the methods you want in `skip_token_validation.methods`."
     )]
     AnonymousDiscoveryConflict,
+    #[error(
+        "transport.auth.introspection needs exactly one entry in `servers`, found {count}: an \
+         opaque token does not say which server issued it"
+    )]
+    IntrospectionServerCount { count: usize },
 }
 
 impl TlsConfig {
@@ -404,7 +412,7 @@ pub struct Config {
     #[schemars(with = "Option<String>")]
     pub discovery_timeout: Option<Duration>,
 
-    /// Headers to include in OIDC discovery and JWKS requests.
+    /// Headers to include in OIDC discovery, JWKS, and token introspection requests.
     ///
     /// Use this to set headers like `User-Agent` that may be required
     /// by upstream OAuth servers or web application firewalls.
@@ -418,6 +426,16 @@ pub struct Config {
     /// limited before they reach the server.
     #[serde(default)]
     pub rate_limit: RateLimitConfig,
+
+    /// Validate opaque access tokens with OAuth 2.0 Token Introspection
+    /// (RFC 7662) instead of as signed JWTs.
+    ///
+    /// The introspection endpoint comes from the authorization server metadata,
+    /// so `servers` must list exactly one server. `audiences`, `issuers`,
+    /// `allow_any_audience`, and the scope settings apply to the response as
+    /// they do to a JWT.
+    #[serde(default)]
+    pub introspection: Option<IntrospectionConfig>,
 }
 
 /// TLS configuration for OAuth server connections
@@ -504,6 +522,9 @@ struct AuthState {
     stateful_mode: bool,
     /// Coalesces attacker-influenced token-validation warnings.
     token_validation_reporter: Arc<TokenValidationReporter>,
+    /// Validates opaque tokens when `introspection` is configured. JWT
+    /// validation is skipped when this is set.
+    introspector: Option<Arc<Introspector>>,
 }
 
 impl Config {
@@ -528,6 +549,29 @@ impl Config {
             .map(|method| (*method).to_string())
             .collect();
         Ok(resolved)
+    }
+
+    /// Builds the introspector when `introspection` is configured.
+    fn build_introspector(
+        &self,
+        client: &reqwest::Client,
+        auth_servers: &[Url],
+    ) -> Result<Option<Arc<Introspector>>, TlsConfigError> {
+        let Some(introspection) = &self.introspection else {
+            return Ok(None);
+        };
+        let [server] = auth_servers else {
+            return Err(TlsConfigError::IntrospectionServerCount {
+                count: auth_servers.len(),
+            });
+        };
+        Ok(Some(Arc::new(Introspector::new(
+            client.clone(),
+            server.clone(),
+            self.discovery_timeout.unwrap_or(DEFAULT_DISCOVERY_TIMEOUT),
+            introspection.clone(),
+            self,
+        ))))
     }
 
     /// Enable auth middleware on the router.
@@ -637,6 +681,7 @@ impl Config {
 
         // Build HTTP client with TLS configuration and discovery headers
         let client = self.tls.build_client(self.discovery_headers.clone())?;
+        let introspector = self.build_introspector(&client, &auth_servers)?;
         let resource_metadata_url = build_resource_metadata_url(&self.resource);
         let metadata_route_path = resource_metadata_url.path().to_string();
         tracing::info!(
@@ -655,6 +700,7 @@ impl Config {
             jwks_cache: Arc::new(RwLock::new(HashMap::new())),
             stateful_mode,
             token_validation_reporter: Arc::new(TokenValidationReporter::default()),
+            introspector,
         };
 
         // Set up auth routes. NOTE: CORs needs to allow for get requests to the
@@ -998,32 +1044,36 @@ async fn oauth_validate(
         return Ok(response);
     }
 
-    let discovery_timeout = auth_config
-        .discovery_timeout
-        .unwrap_or(DEFAULT_DISCOVERY_TIMEOUT);
-
-    let validator = TokenValidator {
-        audiences: &auth_config.audiences,
-        issuers: &auth_config.issuers,
-        allow_any_audience: auth_config.allow_any_audience,
-        servers: &auth_state.auth_servers,
-        keys: NetworkedKeyResolver::new(
-            &auth_state.client,
-            discovery_timeout,
-            &auth_state.inflight,
-            &auth_state.jwks_cache,
-            DEFAULT_JWKS_CACHE_TTL,
-            JWKS_MIN_REFRESH_INTERVAL,
-        ),
-        reporter: &auth_state.token_validation_reporter,
-    };
     let token = token.ok_or_else(|| {
         tracing::Span::current().record("reason", "missing_token");
         tracing::Span::current().record("status_code", StatusCode::UNAUTHORIZED.as_u16());
         unauthorized_error()
     })?;
 
-    let valid_token = validator.validate(token.0).await.ok_or_else(|| {
+    let valid_token = match &auth_state.introspector {
+        Some(introspector) => introspector.validate(token.0).await,
+        None => {
+            let validator = TokenValidator {
+                audiences: &auth_config.audiences,
+                issuers: &auth_config.issuers,
+                allow_any_audience: auth_config.allow_any_audience,
+                servers: &auth_state.auth_servers,
+                keys: NetworkedKeyResolver::new(
+                    &auth_state.client,
+                    auth_config
+                        .discovery_timeout
+                        .unwrap_or(DEFAULT_DISCOVERY_TIMEOUT),
+                    &auth_state.inflight,
+                    &auth_state.jwks_cache,
+                    DEFAULT_JWKS_CACHE_TTL,
+                    JWKS_MIN_REFRESH_INTERVAL,
+                ),
+                reporter: &auth_state.token_validation_reporter,
+            };
+            validator.validate(token.0).await
+        }
+    };
+    let valid_token = valid_token.ok_or_else(|| {
         tracing::Span::current().record("reason", "invalid_token");
         tracing::Span::current().record("status_code", StatusCode::UNAUTHORIZED.as_u16());
         unauthorized_error()
@@ -1133,6 +1183,7 @@ pub(crate) mod tests {
             discovery_timeout: None,
             discovery_headers: HeaderMap::new(),
             rate_limit: RateLimitConfig::default(),
+            introspection: None,
         }
     }
 
@@ -1155,9 +1206,13 @@ pub(crate) mod tests {
         let skip_token_validation = config
             .resolve_skip_token_validation()
             .expect("valid test skip lists");
+        let client = reqwest::Client::new();
+        let introspector = config
+            .build_introspector(&client, &auth_servers)
+            .expect("valid test introspection config");
         AuthState {
             config: Arc::new(config),
-            client: reqwest::Client::new(),
+            client,
             resource_metadata_url,
             auth_servers: Arc::from(auth_servers),
             required_scopes: Arc::new(HashMap::new()),
@@ -1166,6 +1221,7 @@ pub(crate) mod tests {
             jwks_cache: Arc::new(RwLock::new(HashMap::new())),
             stateful_mode,
             token_validation_reporter: Arc::new(TokenValidationReporter::default()),
+            introspector,
         }
     }
 
@@ -3814,6 +3870,156 @@ emyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=
                 // reached through `execute`; only an `execute` key does.
                 assert_eq!(call_execute("read", required()).await, StatusCode::OK);
             }
+        }
+    }
+
+    mod introspection_mode {
+        use super::*;
+
+        fn introspection_config(server: &str) -> Config {
+            let mut config = test_config();
+            config.servers = vec![server.to_string()];
+            config.introspection = Some(
+                yaml_serde::from_str("client_id: mcp\nclient_secret: secret")
+                    .expect("valid introspection config"),
+            );
+            config
+        }
+
+        /// A mock authorization server whose introspection endpoint returns
+        /// `body` for every token.
+        async fn mock_server(body: &str) -> (mockito::ServerGuard, [mockito::Mock; 2]) {
+            let mut server = mockito::Server::new_async().await;
+            let metadata = server
+                .mock("GET", "/.well-known/oauth-authorization-server")
+                .with_status(200)
+                .with_header("content-type", "application/json")
+                .with_body(format!(
+                    r#"{{"issuer":"{url}","introspection_endpoint":"{url}/introspect"}}"#,
+                    url = server.url()
+                ))
+                .create_async()
+                .await;
+            let introspect = server
+                .mock("POST", "/introspect")
+                .with_status(200)
+                .with_header("content-type", "application/json")
+                .with_body(body)
+                .create_async()
+                .await;
+            (server, [metadata, introspect])
+        }
+
+        async fn call(config: Config) -> (StatusCode, String) {
+            let app = Router::new()
+                .route(
+                    "/test",
+                    get(
+                        |axum::Extension(token): axum::Extension<ValidToken>| async move {
+                            token.principal.subject
+                        },
+                    ),
+                )
+                .layer(from_fn_with_state(test_auth_state(config), oauth_validate));
+            let req = Request::builder()
+                .uri("/test")
+                .header(AUTHORIZATION, "Bearer opaque-token")
+                .body(Body::empty())
+                .unwrap();
+            let res = app.oneshot(req).await.unwrap();
+            let status = res.status();
+            let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            (status, String::from_utf8(body.to_vec()).unwrap())
+        }
+
+        #[tokio::test]
+        async fn active_token_reaches_handler_with_its_subject() {
+            let (server, _mocks) = mock_server(
+                r#"{"active":true,"sub":"user-1","aud":"test-audience","scope":"read"}"#,
+            )
+            .await;
+
+            let (status, body) = call(introspection_config(&server.url())).await;
+
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(body, "user-1");
+        }
+
+        #[tokio::test]
+        async fn inactive_token_gets_401() {
+            let (server, _mocks) = mock_server(r#"{"active":false}"#).await;
+
+            let (status, _) = call(introspection_config(&server.url())).await;
+
+            assert_eq!(status, StatusCode::UNAUTHORIZED);
+        }
+
+        #[tokio::test]
+        async fn introspected_scopes_are_enforced() {
+            let (server, _mocks) = mock_server(
+                r#"{"active":true,"sub":"user-1","aud":"test-audience","scope":"write"}"#,
+            )
+            .await;
+
+            let (status, _) = call(introspection_config(&server.url())).await;
+
+            assert_eq!(status, StatusCode::FORBIDDEN);
+        }
+
+        #[rstest::rstest]
+        #[case::none(vec![])]
+        #[case::two(vec!["https://a.example.com".to_string(), "https://b.example.com".to_string()])]
+        fn requires_exactly_one_server(#[case] servers: Vec<String>) {
+            let mut config = introspection_config("https://a.example.com");
+            config.servers = servers.clone();
+
+            let result =
+                config.enable_middleware(Router::new(), HashMap::new(), true, &Default::default());
+
+            assert!(matches!(
+                result,
+                Err(TlsConfigError::IntrospectionServerCount { count }) if count == servers.len()
+            ));
+        }
+
+        #[test]
+        fn yaml_deserialization_with_introspection() {
+            let y = r#"
+              servers:
+                - https://idp.example.com
+              audiences:
+                - test-audience
+              resource: http://localhost:4000
+              introspection:
+                client_id: mcp
+                client_secret: secret
+                auth_method: client_secret_post
+            "#;
+
+            let config: Config = yaml_serde::from_str(y).unwrap();
+            let introspection = config.introspection.expect("introspection configured");
+            assert_eq!(introspection.client_id, "mcp");
+            assert_eq!(
+                introspection.auth_method,
+                introspection::ClientAuthMethod::ClientSecretPost
+            );
+        }
+
+        #[test]
+        fn yaml_deserialization_rejects_unknown_introspection_field() {
+            let y = r#"
+              servers:
+                - https://idp.example.com
+              resource: http://localhost:4000
+              introspection:
+                client_id: mcp
+                client_secret: secret
+                endpoint: https://idp.example.com/introspect
+            "#;
+
+            assert!(yaml_serde::from_str::<Config>(y).is_err());
         }
     }
 }

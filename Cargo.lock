@@ -274,6 +274,7 @@ dependencies = [
  "secrecy",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "shellexpand",
  "sse-stream 0.3.0",
  "syn 3.0.10",
