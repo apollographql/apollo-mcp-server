@@ -65,48 +65,55 @@ expression: "serde_json::to_string_pretty(&output_schema).unwrap()"
       ]
     },
     "errors": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "properties": {
-          "message": {
-            "type": "string"
-          },
-          "locations": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "line": {
-                  "type": "integer"
-                },
-                "column": {
-                  "type": "integer"
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "message": {
+                "type": "string"
+              },
+              "locations": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "line": {
+                      "type": "integer"
+                    },
+                    "column": {
+                      "type": "integer"
+                    }
+                  }
                 }
+              },
+              "path": {
+                "type": "array",
+                "items": {
+                  "oneOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    }
+                  ]
+                }
+              },
+              "extensions": {
+                "type": "object"
               }
-            }
-          },
-          "path": {
-            "type": "array",
-            "items": {
-              "oneOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "integer"
-                }
-              ]
-            }
-          },
-          "extensions": {
-            "type": "object"
+            },
+            "required": [
+              "message"
+            ]
           }
         },
-        "required": [
-          "message"
-        ]
-      }
+        {
+          "type": "null"
+        }
+      ]
     },
     "extensions": {
       "type": "object"

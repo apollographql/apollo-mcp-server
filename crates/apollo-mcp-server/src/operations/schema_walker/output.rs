@@ -50,12 +50,12 @@ pub fn selection_set_to_schema(
     );
 
     // Wrap in standard GraphQL response envelope. `data` is null when an error
-    // propagates to the root.
+    // propagates to the root, and some servers send `errors: null` on success.
     let mut response_schema = json_schema!({
         "type": "object",
         "properties": {
             "data": { "anyOf": [schema, { "type": "null" }] },
-            "errors": {
+            "errors": { "anyOf": [{
                 "type": "array",
                 "items": {
                     "type": "object",
@@ -84,7 +84,7 @@ pub fn selection_set_to_schema(
                     },
                     "required": ["message"]
                 }
-            },
+            }, { "type": "null" }] },
             "extensions": { "type": "object" }
         }
     });
@@ -1025,7 +1025,9 @@ mod tests {
     #[case::object_data(json!({"data": {"user": {"id": "1"}}}), true)]
     #[case::object_data_missing_required_field(json!({"data": {}}), false)]
     #[case::non_object_data(json!({"data": "oops"}), false)]
-    fn output_schema_envelope_data(#[case] response: Value, #[case] valid: bool) {
+    #[case::null_errors_on_success(json!({"data": {"user": {"id": "1"}}, "errors": null}), true)]
+    #[case::non_array_errors(json!({"data": null, "errors": "boom"}), false)]
+    fn output_schema_envelope(#[case] response: Value, #[case] valid: bool) {
         let schema = parse_schema(
             r#"
             type Query {

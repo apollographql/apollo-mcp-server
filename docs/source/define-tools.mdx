@@ -658,7 +658,7 @@ With `overrides.enable_output_schema: true`, the tool also carries an `outputSch
 }
 ```
 
-The generated schema always includes all three envelope members. `data` can also be `null`, which GraphQL returns when an error propagates to the root field. `errors` is an array of the standard GraphQL error shape (`message`, `locations`, `path`, `extensions`), and `extensions` is an unconstrained object.
+The generated schema always includes all three envelope members. `data` can also be `null`, which GraphQL returns when an error propagates to the root field. `errors` is an array of the standard GraphQL error shape (`message`, `locations`, `path`, `extensions`) or `null`, which some servers send on success. `extensions` is an unconstrained object.
 
 The output side follows the same conventions as the input side, with a few differences:
 
