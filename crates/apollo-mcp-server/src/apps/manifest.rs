@@ -422,6 +422,44 @@ mod test_load_from_path {
     }
 
     #[test]
+    fn operation_over_private_limits_fails_the_load() {
+        let temp = TempDir::new().expect("Could not create temporary directory for test");
+        let body = "query Q { me { ...U } } fragment U on User { ssn @private friend { ...U } }";
+        temp.child("MyApp")
+            .child(MANIFEST_FILE_NAME)
+            .write_str(&format!(
+                r#"{{"format": "apollo-ai-app-manifest",
+                    "version": "1",
+                    "hash": "abcdef",
+                    "resource": "https://example.com/widget/index.html",
+                    "operations": [{{"body": "{body}", "tools": []}}]}}"#
+            ))
+            .unwrap();
+
+        let error = load_from_path(
+            temp.path(),
+            &Schema::parse(
+                "type Query { me: User } type User { ssn: String, friend: User }",
+                "schema.graphql",
+            )
+            .unwrap()
+            .validate()
+            .unwrap(),
+            None,
+            MutationMode::All,
+            false,
+            false,
+            true,
+        )
+        .expect_err("load should fail");
+
+        assert!(
+            error.ends_with("Operation Q: @private is not supported when fragments form a cycle"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
     fn remote_resource() {
         let temp = TempDir::new().expect("Could not create temporary directory for test");
         let app_dir = temp.child("RemoteApp");

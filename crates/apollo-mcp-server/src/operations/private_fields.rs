@@ -1,8 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
 use apollo_compiler::{
-    Node,
-    ast::{Definition, Document, FragmentDefinition, Selection},
+    Name, Node,
+    ast::{Definition, Document, Field, FragmentDefinition, Selection},
     parser::Parser,
 };
 use serde_json::Value;
@@ -16,7 +16,7 @@ const PRIVATE_DIRECTIVE_NAME: &str = "private";
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct PrivateFieldTree {
     pub(crate) is_private: bool,
-    pub(crate) children: HashMap<String, PrivateFieldTree>,
+    pub(crate) children: HashMap<Name, PrivateFieldTree>,
 }
 
 impl PrivateFieldTree {
@@ -25,70 +25,153 @@ impl PrivateFieldTree {
     }
 }
 
+/// Deepest nesting of fields and fragments followed while collecting `@private` fields.
+const MAX_DEPTH: usize = 200;
+
+/// Most selections visited while collecting `@private` fields. A fragment counts again
+/// each time it is spread.
+const MAX_SELECTIONS: usize = 100_000;
+
+/// Name length at which a selection starts to count as more than one.
+const LONG_NAME_BYTES: usize = 256;
+
+/// Number of directives at which a field starts to count as more than one selection.
+const MANY_DIRECTIVES: usize = 16;
+
+/// An operation uses `@private` in a way that can't be applied.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum PrivateFieldsError {
+    #[error(
+        "@private is not supported when fields and fragments nest more than {} levels deep",
+        MAX_DEPTH
+    )]
+    TooDeep,
+
+    #[error(
+        "@private is not supported when fragments expand to more than {} selections",
+        MAX_SELECTIONS
+    )]
+    TooLarge,
+
+    #[error("@private is not supported when fragments form a cycle")]
+    FragmentCycle,
+}
+
 /// Walk the selection set and build a tree of field paths marked `@private`.
 pub(crate) fn collect_private_fields(
     selection_set: &[Selection],
     named_fragments: &HashMap<String, Node<FragmentDefinition>>,
-) -> PrivateFieldTree {
+) -> Result<PrivateFieldTree, PrivateFieldsError> {
     let mut tree = PrivateFieldTree::default();
-    let mut visited = HashSet::new();
-    collect_from_selections(selection_set, named_fragments, &mut tree, &mut visited);
-    tree
+
+    // Operations that don't use @private are never subject to the limits.
+    let uses_private = selects_private(selection_set)
+        || named_fragments
+            .values()
+            .any(|fragment| selects_private(&fragment.selection_set));
+    if !uses_private {
+        return Ok(tree);
+    }
+
+    let mut collector = Collector {
+        named_fragments,
+        open_fragments: HashSet::new(),
+        selections: 0,
+    };
+    collector.collect(selection_set, &mut tree, 0)?;
+    Ok(tree)
 }
 
-fn collect_from_selections(
-    selection_set: &[Selection],
-    named_fragments: &HashMap<String, Node<FragmentDefinition>>,
-    tree: &mut PrivateFieldTree,
-    visited: &mut HashSet<String>,
-) {
-    for selection in selection_set {
-        match selection {
-            Selection::Field(field) => {
-                let response_key = field
-                    .alias
-                    .as_ref()
-                    .map(|a| a.to_string())
-                    .unwrap_or_else(|| field.name.to_string());
+fn is_private(field: &Field) -> bool {
+    field
+        .directives
+        .0
+        .iter()
+        .any(|d| d.name == PRIVATE_DIRECTIVE_NAME)
+}
 
-                if field
-                    .directives
-                    .0
-                    .iter()
-                    .any(|d| d.name == PRIVATE_DIRECTIVE_NAME)
-                {
-                    tree.children.entry(response_key).or_default().is_private = true;
-                } else if !field.selection_set.is_empty() {
-                    let child = tree.children.entry(response_key.clone()).or_default();
-                    collect_from_selections(&field.selection_set, named_fragments, child, visited);
-                    // Remove if no private fields were found, to avoid false positives
-                    // from has_private_fields() seeing an empty entry.
-                    if !tree
-                        .children
-                        .get(&response_key)
-                        .is_some_and(|c| c.has_private_fields())
-                    {
-                        tree.children.remove(&response_key);
+fn selects_private(selection_set: &[Selection]) -> bool {
+    selection_set.iter().any(|selection| match selection {
+        Selection::Field(field) => is_private(field) || selects_private(&field.selection_set),
+        Selection::InlineFragment(inline) => selects_private(&inline.selection_set),
+        Selection::FragmentSpread(_) => false,
+    })
+}
+
+struct Collector<'a> {
+    named_fragments: &'a HashMap<String, Node<FragmentDefinition>>,
+    /// Fragments being expanded on the current path. Spreading one of these again is a
+    /// cycle; spreading a fragment in several places is not.
+    open_fragments: HashSet<Name>,
+    selections: usize,
+}
+
+impl Collector<'_> {
+    fn collect(
+        &mut self,
+        selection_set: &[Selection],
+        tree: &mut PrivateFieldTree,
+        depth: usize,
+    ) -> Result<(), PrivateFieldsError> {
+        if depth >= MAX_DEPTH {
+            return Err(PrivateFieldsError::TooDeep);
+        }
+
+        for selection in selection_set {
+            let (name, directives) = match selection {
+                Selection::Field(field) => {
+                    (field.response_name().as_str(), field.directives.0.len())
+                }
+                Selection::FragmentSpread(spread) => (spread.fragment_name.as_str(), 0),
+                Selection::InlineFragment(_) => ("", 0),
+            };
+            // Very long names and directive lists count extra, so the work stays bounded
+            // whatever their size.
+            self.selections += 1 + name.len() / LONG_NAME_BYTES + directives / MANY_DIRECTIVES;
+            if self.selections > MAX_SELECTIONS {
+                return Err(PrivateFieldsError::TooLarge);
+            }
+
+            match selection {
+                Selection::Field(field) => {
+                    let response_key = field.response_name();
+
+                    if is_private(field) {
+                        tree.children
+                            .entry(response_key.clone())
+                            .or_default()
+                            .is_private = true;
+                    } else if !field.selection_set.is_empty() {
+                        let child = tree.children.entry(response_key.clone()).or_default();
+                        self.collect(&field.selection_set, child, depth + 1)?;
+                        // Remove if no private fields were found, to avoid false positives
+                        // from has_private_fields() seeing an empty entry.
+                        if !tree
+                            .children
+                            .get(response_key)
+                            .is_some_and(|c| c.has_private_fields())
+                        {
+                            tree.children.remove(response_key);
+                        }
                     }
                 }
-            }
-            Selection::FragmentSpread(spread) => {
-                let name = spread.fragment_name.to_string();
-                if visited.insert(name.clone())
-                    && let Some(fragment) = named_fragments.get(&name)
-                {
-                    collect_from_selections(
-                        &fragment.selection_set,
-                        named_fragments,
-                        tree,
-                        visited,
-                    );
+                Selection::FragmentSpread(spread) => {
+                    let name = &spread.fragment_name;
+                    if !self.open_fragments.insert(name.clone()) {
+                        return Err(PrivateFieldsError::FragmentCycle);
+                    }
+                    let named_fragments = self.named_fragments;
+                    if let Some(fragment) = named_fragments.get(name.as_str()) {
+                        self.collect(&fragment.selection_set, tree, depth + 1)?;
+                    }
+                    self.open_fragments.remove(name);
+                }
+                Selection::InlineFragment(inline) => {
+                    self.collect(&inline.selection_set, tree, depth + 1)?;
                 }
             }
-            Selection::InlineFragment(inline) => {
-                collect_from_selections(&inline.selection_set, named_fragments, tree, visited);
-            }
         }
+        Ok(())
     }
 }
 
@@ -133,30 +216,38 @@ fn strip_from_selection_set(selections: &mut [Selection]) {
 
 /// Parse a raw query string for `@private` directives.
 ///
-/// Returns `Some((stripped_query, tree))` if private fields are found,
+/// Returns `Ok(Some((stripped_query, tree)))` if private fields are found,
 /// where `stripped_query` has `@private` directives removed.
-/// Returns `None` if parsing fails or there are no `@private` fields.
-pub(crate) fn process_private_directives(query: &str) -> Option<(String, PrivateFieldTree)> {
-    // Parse failure returns None (no filtering). The invalid query will still be
+/// Returns `Ok(None)` if parsing fails, the document has no operation, or there are
+/// no `@private` fields.
+/// Returns an error if `@private` can't be applied to the operation.
+pub(crate) fn process_private_directives(
+    query: &str,
+) -> Result<Option<(String, PrivateFieldTree)>, PrivateFieldsError> {
+    // Parse failure returns Ok(None) (no filtering). The invalid query will still be
     // forwarded and will fail at the GraphQL endpoint with a proper error.
-    let document = Parser::new().parse_ast(query, "query.graphql").ok()?;
+    let Ok(document) = Parser::new().parse_ast(query, "query.graphql") else {
+        return Ok(None);
+    };
 
-    let operation = document.definitions.iter().find_map(|def| match def {
+    let Some(operation) = document.definitions.iter().find_map(|def| match def {
         Definition::OperationDefinition(op) => Some(op),
         _ => None,
-    })?;
+    }) else {
+        return Ok(None);
+    };
 
     let named_fragments = collect_named_fragments(&document);
-    let tree = collect_private_fields(&operation.selection_set, &named_fragments);
+    let tree = collect_private_fields(&operation.selection_set, &named_fragments)?;
 
     if !tree.has_private_fields() {
-        return None;
+        return Ok(None);
     }
 
     let stripped_doc = strip_private_directives(&document);
     let stripped_query = stripped_doc.serialize().no_indent().to_string();
 
-    Some((stripped_query, tree))
+    Ok(Some((stripped_query, tree)))
 }
 
 /// Collect named fragments from a document into a lookup map.
@@ -198,7 +289,7 @@ fn filter_object(value: &Value, tree: &PrivateFieldTree) -> Value {
         Value::Object(map) => {
             let mut filtered = serde_json::Map::new();
             for (key, val) in map {
-                if let Some(child) = tree.children.get(key) {
+                if let Some(child) = tree.children.get(key.as_str()) {
                     if child.is_private {
                         continue;
                     }
@@ -217,15 +308,20 @@ fn filter_object(value: &Value, tree: &PrivateFieldTree) -> Value {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use apollo_compiler::parser::Parser;
+    use rstest::rstest;
 
     use super::*;
 
-    fn parse_and_collect(query: &str) -> PrivateFieldTree {
+    fn try_parse_and_collect(query: &str) -> Result<PrivateFieldTree, PrivateFieldsError> {
         let doc = Parser::new().parse_ast(query, "test.graphql").unwrap();
         let (operation, named_fragments) = extract_operation_and_fragments(&doc);
         collect_private_fields(&operation.selection_set, &named_fragments)
+    }
+
+    fn parse_and_collect(query: &str) -> PrivateFieldTree {
+        try_parse_and_collect(query).unwrap()
     }
 
     fn extract_operation_and_fragments(
@@ -303,13 +399,237 @@ mod tests {
         assert!(tree.children.get("email").unwrap().is_private);
     }
 
-    #[test]
-    fn cyclic_fragments_do_not_stack_overflow() {
-        let tree = parse_and_collect(
-            "query Q { ...A } fragment A on Query { ...B fieldA @private } fragment B on Query { ...A fieldB }",
+    #[rstest]
+    #[case::through_another_fragment(
+        "query Q { ...A } fragment A on Query { ...B fieldA @private } fragment B on Query { ...A fieldB }"
+    )]
+    #[case::through_a_field(
+        "query Q { me { ...U } } fragment U on User { ssn @private friend { ...U } }"
+    )]
+    fn cyclic_fragments_are_rejected(#[case] query: &str) {
+        assert_eq!(
+            try_parse_and_collect(query),
+            Err(PrivateFieldsError::FragmentCycle)
         );
-        assert!(tree.has_private_fields());
-        assert!(tree.children.get("fieldA").unwrap().is_private);
+        assert_eq!(
+            process_private_directives(query),
+            Err(PrivateFieldsError::FragmentCycle)
+        );
+    }
+
+    #[test]
+    fn cyclic_fragments_without_private_fields_are_ignored() {
+        let query = "query Q { ...A } fragment A on Query { ...B fieldA } fragment B on Query { ...A fieldB }";
+        assert_eq!(process_private_directives(query), Ok(None));
+    }
+
+    const REUSED_FRAGMENT_QUERY: &str =
+        "query Q { me { ...U } friend { ...U } } fragment U on User { name ssn @private }";
+
+    fn is_private_at(tree: &PrivateFieldTree, path: &[&str]) -> bool {
+        path.iter()
+            .try_fold(tree, |node, key| node.children.get(*key))
+            .is_some_and(|node| node.is_private)
+    }
+
+    /// `depth` fragments, each spreading the next one, ending in `leaf`.
+    pub(crate) fn fragment_chain(depth: usize, leaf: &str) -> String {
+        let mut query = String::from("query Q { ...F0 }");
+        for i in 0..depth {
+            query.push_str(&format!(" fragment F{i} on Query {{ ...F{} }}", i + 1));
+        }
+        query.push_str(&format!(" fragment F{depth} on Query {{ {leaf} }}"));
+        query
+    }
+
+    /// `depth` fragments, each spreading the next one under two fields, ending in `leaf`.
+    pub(crate) fn fragment_fan_out(depth: usize, leaf: &str) -> String {
+        let mut query = String::from("query Q { ...F0 }");
+        for i in 0..depth {
+            let next = i + 1;
+            query.push_str(&format!(
+                " fragment F{i} on T {{ l {{ ...F{next} }} r {{ ...F{next} }} }}"
+            ));
+        }
+        query.push_str(&format!(" fragment F{depth} on T {{ {leaf} }}"));
+        query
+    }
+
+    #[test]
+    fn fragment_spread_under_two_fields_marks_both() {
+        let tree = parse_and_collect(REUSED_FRAGMENT_QUERY);
+        assert!(is_private_at(&tree, &["me", "ssn"]));
+        assert!(is_private_at(&tree, &["friend", "ssn"]));
+    }
+
+    #[test]
+    fn fragment_spread_under_two_aliases_marks_both() {
+        let tree = parse_and_collect(
+            "query Q { a: user { ...U } b: user { ...U } } fragment U on User { name ssn @private }",
+        );
+        assert!(is_private_at(&tree, &["a", "ssn"]));
+        assert!(is_private_at(&tree, &["b", "ssn"]));
+    }
+
+    #[test]
+    fn fragment_spread_again_in_nested_field_marks_both() {
+        let tree = parse_and_collect(
+            "query Q { a { ...U b { ...U } } } fragment U on User { name ssn @private }",
+        );
+        assert!(is_private_at(&tree, &["a", "ssn"]));
+        assert!(is_private_at(&tree, &["a", "b", "ssn"]));
+    }
+
+    #[test]
+    fn fragment_spread_again_through_another_fragment_marks_both() {
+        let tree = parse_and_collect(
+            "query Q { me { ...U } ...W } fragment W on Query { friend { ...U } } fragment U on User { ssn @private }",
+        );
+        assert!(is_private_at(&tree, &["me", "ssn"]));
+        assert!(is_private_at(&tree, &["friend", "ssn"]));
+    }
+
+    #[test]
+    fn filter_removes_private_field_under_every_spread() {
+        let (_, tree) = process_private_directives(REUSED_FRAGMENT_QUERY)
+            .unwrap()
+            .unwrap();
+        let response = serde_json::json!({
+            "data": {
+                "me": { "name": "A", "ssn": "1" },
+                "friend": { "name": "B", "ssn": "2" }
+            }
+        });
+        assert_eq!(
+            filter_private_fields(&response, &tree),
+            serde_json::json!({
+                "data": { "me": { "name": "A" }, "friend": { "name": "B" } }
+            })
+        );
+    }
+
+    /// `depth` object fields nested inside each other, ending in `leaf`.
+    fn nested_fields(depth: usize, leaf: &str) -> String {
+        format!(
+            "query Q {{ {}{leaf}{} }}",
+            "a { ".repeat(depth),
+            " }".repeat(depth)
+        )
+    }
+
+    #[rstest]
+    #[case::fragment_chain_at_limit(fragment_chain(MAX_DEPTH - 2, "secret @private"), Ok(()))]
+    #[case::fragment_chain_one_past_limit(
+        fragment_chain(MAX_DEPTH - 1, "secret @private"),
+        Err(PrivateFieldsError::TooDeep)
+    )]
+    #[case::fragment_chain_far_past_limit(
+        fragment_chain(100_000, "secret @private"),
+        Err(PrivateFieldsError::TooDeep)
+    )]
+    #[case::nested_fields_at_limit(nested_fields(MAX_DEPTH - 1, "secret @private"), Ok(()))]
+    #[case::nested_fields_one_past_limit(
+        nested_fields(MAX_DEPTH, "secret @private"),
+        Err(PrivateFieldsError::TooDeep)
+    )]
+    #[case::flat_fields_at_limit(
+        format!("query Q {{ s @private{} }}", " f".repeat(MAX_SELECTIONS - 1)),
+        Ok(())
+    )]
+    #[case::flat_fields_one_past_limit(
+        format!("query Q {{ s @private{} }}", " f".repeat(MAX_SELECTIONS)),
+        Err(PrivateFieldsError::TooLarge)
+    )]
+    #[case::fan_out_under_limit(fragment_fan_out(14, "secret @private"), Ok(()))]
+    #[case::fan_out_past_limit(
+        fragment_fan_out(15, "secret @private"),
+        Err(PrivateFieldsError::TooLarge)
+    )]
+    #[case::fan_out_far_past_limit(
+        fragment_fan_out(40, "secret @private"),
+        Err(PrivateFieldsError::TooLarge)
+    )]
+    fn limits_apply_to_operations_with_private_fields(
+        #[case] query: String,
+        #[case] expected: Result<(), PrivateFieldsError>,
+    ) {
+        assert_eq!(try_parse_and_collect(&query).map(|_| ()), expected);
+        assert_eq!(process_private_directives(&query).map(|_| ()), expected);
+    }
+
+    #[test]
+    fn collected_tree_covers_every_fan_out_path() {
+        let tree = parse_and_collect(&fragment_fan_out(3, "secret @private"));
+        assert!(is_private_at(&tree, &["l", "l", "l", "secret"]));
+        assert!(is_private_at(&tree, &["r", "l", "r", "secret"]));
+        assert!(is_private_at(&tree, &["r", "r", "r", "secret"]));
+    }
+
+    #[rstest]
+    #[case::ordinary_name(format!("{} @private", "a".repeat(LONG_NAME_BYTES - 1)), Ok(()))]
+    #[case::very_long_name(
+        format!("{} @private", "a".repeat(1_000_000)),
+        Err(PrivateFieldsError::TooLarge)
+    )]
+    #[case::few_directives(
+        format!("a{} b @private", " @x".repeat(MANY_DIRECTIVES - 1)),
+        Ok(())
+    )]
+    #[case::many_directives(
+        format!("a{} b @private", " @x".repeat(100_000)),
+        Err(PrivateFieldsError::TooLarge)
+    )]
+    fn oversized_selections_count_extra_toward_the_selection_limit(
+        #[case] leaf: String,
+        #[case] expected: Result<(), PrivateFieldsError>,
+    ) {
+        // 14 levels of two-way fan-out visit the leaf 16,384 times.
+        let mut query = String::from("query Q { ...F0 }");
+        for i in 0..14 {
+            let next = i + 1;
+            query.push_str(&format!(" fragment F{i} on T {{ ...F{next} ...F{next} }}"));
+        }
+        query.push_str(&format!(" fragment F14 on T {{ {leaf} }}"));
+
+        assert_eq!(try_parse_and_collect(&query).map(|_| ()), expected);
+    }
+
+    #[rstest]
+    #[case(
+        PrivateFieldsError::TooDeep,
+        "@private is not supported when fields and fragments nest more than 200 levels deep"
+    )]
+    #[case(
+        PrivateFieldsError::TooLarge,
+        "@private is not supported when fragments expand to more than 100000 selections"
+    )]
+    #[case(
+        PrivateFieldsError::FragmentCycle,
+        "@private is not supported when fragments form a cycle"
+    )]
+    fn error_messages(#[case] error: PrivateFieldsError, #[case] expected: &str) {
+        assert_eq!(error.to_string(), expected);
+    }
+
+    #[test]
+    fn limits_do_not_apply_without_private_fields() {
+        for query in [
+            fragment_chain(20_000, "secret"),
+            fragment_fan_out(40, "secret"),
+        ] {
+            assert_eq!(
+                try_parse_and_collect(&query),
+                Ok(PrivateFieldTree::default())
+            );
+            assert_eq!(process_private_directives(&query), Ok(None));
+        }
+    }
+
+    #[rstest]
+    #[case::unparseable_query("query Q {")]
+    #[case::document_without_operation("fragment F on Query { a @private }")]
+    fn process_private_directives_returns_none(#[case] query: &str) {
+        assert_eq!(process_private_directives(query), Ok(None));
     }
 
     #[test]
@@ -447,7 +767,7 @@ mod tests {
     #[test]
     fn process_private_directives_includes_fragment_definitions() {
         let query = "query Q { ...F } fragment F on Query { name email @private }";
-        let (stripped, tree) = process_private_directives(query).unwrap();
+        let (stripped, tree) = process_private_directives(query).unwrap().unwrap();
         assert!(tree.children.get("email").unwrap().is_private);
         assert!(
             stripped.contains("fragment F"),

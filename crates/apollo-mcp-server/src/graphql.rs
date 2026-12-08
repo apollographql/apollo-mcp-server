@@ -612,6 +612,7 @@ mod test {
         }
 
         let (_stripped, tree) = process_private_directives("query Q { secret @private }")
+            .unwrap()
             .expect("query should have @private fields");
 
         let mut server = mockito::Server::new_async().await;

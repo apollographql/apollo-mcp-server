@@ -198,6 +198,8 @@ The `@private` directive hides specified fields from the LLM while still making 
 | ---------- | ------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------- |
 | `@private` | Field visibility control marker | Field marked private in the manifest | The response excludes fields from the LLM-visible response, but they remain available in your app |
 
+Apollo MCP Server rejects an operation that uses `@private` if it nests fields and fragments more than 200 levels deep, expands to more than 100,000 selections, or contains fragments that form a cycle. If an app's manifest contains such an operation, the server doesn't start.
+
 ## App query parameter
 
 Use the `app` query parameter to specify which app to load: `https://your-server.com/mcp?app=my-app`. Use the manifest's `name` if set. Otherwise, use the app's directory name under `apps/`.

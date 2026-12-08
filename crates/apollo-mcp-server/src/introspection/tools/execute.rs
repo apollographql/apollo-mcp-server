@@ -1,6 +1,6 @@
 use crate::apps::tool::make_tool_private;
 use crate::operations::private_fields::process_private_directives;
-use crate::operations::{MutationMode, operation_defs, operation_name};
+use crate::operations::{MutationMode, client_operation_defs, operation_name};
 use crate::{
     graphql::{self, OperationDetails, ValidationError},
     schema_from_type,
@@ -138,8 +138,8 @@ impl graphql::Executable for Execute {
             .map_err(|e| ValidationError(format!("Invalid input: {e}")))?;
 
         let (_, operation_def, source_path) =
-            operation_defs(&input.query, self.allows_mutations, None)
-                .map_err(|e| ValidationError(e.to_string()))?
+            client_operation_defs(&input.query, self.allows_mutations)
+                .map_err(|e| ValidationError(e.client_message()))?
                 .filter(|(_, def, _)| {
                     self.allows_queries || def.operation_type != OperationType::Query
                 })
@@ -148,7 +148,9 @@ impl graphql::Executable for Execute {
         let op_name = operation_name(&operation_def, source_path).ok();
 
         // Check for @private directives and strip them from the query sent downstream
-        let (query, private_fields) = match process_private_directives(&input.query) {
+        let (query, private_fields) = match process_private_directives(&input.query)
+            .map_err(|e| ValidationError(format!("Invalid operation: {e}")))?
+        {
             Some((stripped_query, tree)) => (stripped_query, Some(tree)),
             None => (input.query, None),
         };
@@ -212,6 +214,86 @@ mod tests {
             })
         );
         assert_eq!(Executable::variables(&execute, input), Ok(variables));
+    }
+
+    #[test]
+    fn execute_rejects_private_query_with_too_many_nested_fragments() {
+        let execute = Execute::new(MutationMode::None, None);
+
+        let mut query = String::from("query Q { ...F0 }");
+        for i in 0..5_000 {
+            query.push_str(&format!(" fragment F{i} on Query {{ ...F{} }}", i + 1));
+        }
+        query.push_str(" fragment F5000 on Query { secret @private }");
+
+        assert_eq!(
+            Executable::operation(&execute, json!({ "query": query })),
+            Err(ValidationError(
+                "Invalid operation: @private is not supported when fields and fragments nest more than 200 levels deep"
+                    .to_string()
+            ))
+        );
+    }
+
+    // Each comma is one token. `query Q { secret }` is 10 tokens and ` @private` adds 3.
+    #[rstest]
+    #[case::at_limit("secret", 99_990, false)]
+    #[case::over_limit("secret", 99_991, true)]
+    #[case::private_at_limit("secret @private", 99_987, false)]
+    #[case::private_over_limit("secret @private", 99_988, true)]
+    fn execute_limits_query_tokens(
+        #[case] field: &str,
+        #[case] commas: usize,
+        #[case] rejected: bool,
+    ) {
+        let execute = Execute::new(MutationMode::None, None);
+        let query = format!("query Q {{ {field}{} }}", ",".repeat(commas));
+
+        let result = Executable::operation(&execute, json!({ "query": query }));
+
+        if rejected {
+            assert_eq!(
+                result,
+                Err(ValidationError(
+                    "Operation has more than 100000 tokens".to_string()
+                ))
+            );
+        } else {
+            assert!(result.is_ok());
+        }
+    }
+
+    #[test]
+    fn execute_lists_syntax_errors_with_positions() {
+        let execute = Execute::new(MutationMode::None, None);
+
+        let result = Executable::operation(
+            &execute,
+            json!({ "query": "query Q {\n  id\n  hello(name: \"a\"\n" }),
+        );
+
+        assert_eq!(
+            result,
+            Err(ValidationError(
+                "Could not parse GraphQL document:\n\
+                 3:19: syntax error: expected R_PAREN, got EOF\n\
+                 3:19: syntax error: expected R_CURLY, got EOF"
+                    .to_string()
+            ))
+        );
+    }
+
+    #[test]
+    fn execute_bounds_syntax_error_size() {
+        let execute = Execute::new(MutationMode::None, None);
+
+        let result = Executable::operation(&execute, json!({ "query": "} ".repeat(16_384) }));
+
+        let Err(ValidationError(message)) = result else {
+            panic!("expected a validation error");
+        };
+        assert!(message.len() < 4096, "error is {} bytes", message.len());
+        assert!(message.ends_with("... and 16374 more errors"), "{message}");
     }
 
     #[test]

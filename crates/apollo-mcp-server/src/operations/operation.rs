@@ -123,10 +123,27 @@ impl Operation {
                 }
                 Err(e) => return Err(e),
             };
+            // Collect named fragments for use by output schema and @private detection
+            let named_fragments = collect_named_fragments(&document);
+
+            // Detect @private directives and prepare stripped query text. This runs before
+            // the schema walk so an operation over the @private limits is rejected first.
+            let private_tree = collect_private_fields(&operation.selection_set, &named_fragments)
+                .map_err(|source| OperationError::PrivateFields {
+                operation: operation_name.clone(),
+                source,
+            })?;
+            let has_private_fields = private_tree.has_private_fields();
+
             let variable_description_overrides =
                 variable_description_overrides(&raw_operation.source_text, &operation);
             let mut tree_shaker = SchemaTreeShaker::new(graphql_schema);
-            tree_shaker.retain_operation(&operation, &document, DepthLimit::Unlimited);
+            tree_shaker
+                .retain_operation(&operation, &document, DepthLimit::Unlimited)
+                .map_err(|source| OperationError::SelectionLimit {
+                    operation: operation_name.clone(),
+                    source,
+                })?;
 
             let description = description_overrides
                 .get(&operation_name)
@@ -168,31 +185,32 @@ impl Operation {
                 ));
             };
 
-            // Collect named fragments for use by output schema and @private detection
-            let named_fragments = collect_named_fragments(&document);
-
-            // Detect @private directives and prepare stripped query text
-            let private_tree = collect_private_fields(&operation.selection_set, &named_fragments);
-            let has_private_fields = private_tree.has_private_fields();
-
             // Generate output schema from selection set (only if enabled).
             let output_schema = if enable_output_schema {
                 if let Some(root_type_name) =
                     graphql_schema.root_operation(operation.operation_type)
                 {
                     if let Some(root_type) = graphql_schema.types.get(root_type_name) {
-                        serde_json::to_value(schema_walker::selection_set_to_schema(
-                            &operation.selection_set,
-                            root_type,
-                            graphql_schema,
-                            custom_scalar_map,
-                            &named_fragments,
-                            if has_private_fields {
-                                Some(&private_tree)
-                            } else {
-                                None
-                            },
-                        ))
+                        serde_json::to_value(
+                            schema_walker::selection_set_to_schema(
+                                &operation.selection_set,
+                                root_type,
+                                graphql_schema,
+                                custom_scalar_map,
+                                &named_fragments,
+                                if has_private_fields {
+                                    Some(&private_tree)
+                                } else {
+                                    None
+                                },
+                            )
+                            .map_err(|source| {
+                                OperationError::SelectionLimit {
+                                    operation: operation_name.clone(),
+                                    source,
+                                }
+                            })?,
+                        )
                         .ok()
                         .and_then(|v| match v {
                             Value::Object(obj) => Some(obj),
@@ -502,13 +520,44 @@ pub fn operation_defs(
     allow_mutations: bool,
     source_path: Option<String>,
 ) -> Result<Option<(Document, Node<OperationDefinition>, Option<String>)>, OperationError> {
+    operation_defs_with(source_text, allow_mutations, source_path, None)
+}
+
+/// The most tokens an operation sent by a client can contain.
+pub(crate) const CLIENT_TOKEN_LIMIT: usize = 100_000;
+
+/// Like [`operation_defs`], for an operation sent by a client. Rejects an operation with more
+/// than [`CLIENT_TOKEN_LIMIT`] tokens.
+#[allow(clippy::type_complexity)]
+#[tracing::instrument(level = "debug", skip_all)]
+pub(crate) fn client_operation_defs(
+    source_text: &str,
+    allow_mutations: bool,
+) -> Result<Option<(Document, Node<OperationDefinition>, Option<String>)>, OperationError> {
+    operation_defs_with(source_text, allow_mutations, None, Some(CLIENT_TOKEN_LIMIT))
+}
+
+#[allow(clippy::type_complexity)]
+fn operation_defs_with(
+    source_text: &str,
+    allow_mutations: bool,
+    source_path: Option<String>,
+    token_limit: Option<usize>,
+) -> Result<Option<(Document, Node<OperationDefinition>, Option<String>)>, OperationError> {
     let source_path_clone = source_path.clone();
-    let document = Parser::new()
+    let mut parser = Parser::new();
+    if let Some(limit) = token_limit {
+        parser = parser.token_limit(limit);
+    }
+    let document = parser
         .parse_ast(
             source_text,
             source_path_clone.unwrap_or_else(|| "operation.graphql".to_string()),
         )
-        .map_err(|e| OperationError::GraphQLDocument(Box::new(e)))?;
+        .map_err(|e| match token_limit {
+            Some(limit) if parser.tokens_reached() > limit => OperationError::TokenLimit { limit },
+            _ => OperationError::GraphQLDocument(Box::new(e)),
+        })?;
     let mut last_offset: Option<usize> = Some(0);
     let mut operation_defs = document.definitions.clone().into_iter().filter_map(|def| {
             let description = match def.location() {
@@ -810,6 +859,8 @@ mod tests {
     use serde_json::Value;
     use tracing_test::traced_test;
 
+    use crate::errors::{OperationError, SelectionLimitError};
+    use crate::operations::private_fields::tests::{fragment_chain, fragment_fan_out};
     use crate::{
         custom_scalar_map::CustomScalarMap,
         graphql::Executable as _,
@@ -6133,6 +6184,379 @@ mod tests {
         assert!(
             stripped.contains("fragment UserFields"),
             "stripped text should include fragment definitions, got: {stripped}"
+        );
+    }
+
+    #[test]
+    fn private_operation_past_depth_limit_is_rejected_before_schema_walk() {
+        let schema = Schema::parse("type Query { secret: String }", "schema.graphql")
+            .unwrap()
+            .validate()
+            .unwrap();
+
+        let mut source = String::from("query TooDeep { ...F0 }");
+        for i in 0..20_000 {
+            source.push_str(&format!(" fragment F{i} on Query {{ ...F{} }}", i + 1));
+        }
+        source.push_str(" fragment F20000 on Query { secret @private }");
+
+        let result = RawOperation::from((source, None)).into_operation(
+            &schema,
+            None,
+            MutationMode::All,
+            false,
+            false,
+            false,
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+        );
+
+        assert!(matches!(
+            result,
+            Err(crate::errors::OperationError::PrivateFields {
+                operation,
+                source: crate::operations::PrivateFieldsError::TooDeep,
+            })
+                if operation == "TooDeep"
+        ));
+    }
+
+    #[rstest::rstest]
+    #[case::fragment_cycle("query Q { l { ...F } } fragment F on T { l { ...F } }".to_string())]
+    #[case::fragment_chain(fragment_chain(20_000, "secret"))]
+    #[case::fragment_fan_out(fragment_fan_out(40, "secret"))]
+    fn operation_without_private_over_limits_is_rejected(#[case] source: String) {
+        let schema = Schema::parse(
+            "interface T { l: T r: T secret: String } type Query implements T { l: T r: T secret: String }",
+            "schema.graphql",
+        )
+        .unwrap()
+        .validate()
+        .unwrap();
+
+        let result = RawOperation::from((source, None)).into_operation(
+            &schema,
+            None,
+            MutationMode::All,
+            false,
+            false,
+            true,
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+        );
+
+        assert!(result.is_err());
+    }
+
+    const TREE_SCHEMA: &str = "interface T { l: T r: T secret: String } type Query implements T { l: T r: T secret: String }";
+
+    fn load_tree_operation(
+        source: String,
+        enable_output_schema: bool,
+    ) -> Result<Option<Operation>, OperationError> {
+        load_schema_operation(TREE_SCHEMA, source, enable_output_schema)
+    }
+
+    fn load_schema_operation(
+        schema: &str,
+        source: String,
+        enable_output_schema: bool,
+    ) -> Result<Option<Operation>, OperationError> {
+        let schema = Schema::parse(schema, "schema.graphql")
+            .unwrap()
+            .validate()
+            .unwrap();
+
+        // Deep operations need more stack in a debug build than a test thread has.
+        std::thread::Builder::new()
+            .stack_size(16 * 1024 * 1024)
+            .spawn(move || {
+                RawOperation::from((source, None)).into_operation(
+                    &schema,
+                    None,
+                    MutationMode::All,
+                    false,
+                    false,
+                    enable_output_schema,
+                    &HashMap::new(),
+                    &HashMap::new(),
+                    &HashMap::new(),
+                )
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+    }
+
+    /// `levels` nested selection sets, each wrapped by `open` and `close`, around `secret`.
+    fn nested_selections(levels: usize, open: &str, close: &str) -> String {
+        format!(
+            "query Q {{ {}secret{} }}",
+            open.repeat(levels),
+            close.repeat(levels)
+        )
+    }
+
+    /// `depth` fragments, each spreading the next one under two typed inline fragments.
+    fn inline_fragment_fan_out(depth: usize) -> String {
+        let mut query = String::from("query Q { ...F0 }");
+        for i in 0..depth {
+            let next = i + 1;
+            query.push_str(&format!(
+                " fragment F{i} on T {{ ... on T {{ l {{ ...F{next} }} }} ... on T {{ r {{ ...F{next} }} }} }}"
+            ));
+        }
+        query.push_str(&format!(" fragment F{depth} on T {{ secret }}"));
+        query
+    }
+
+    #[rstest::rstest]
+    #[case::fragment_cycle(
+        "query Q { l { ...F } } fragment F on T { l { ...F } }".to_string(),
+        SelectionLimitError::FragmentCycle
+    )]
+    #[case::fragment_chain(fragment_chain(20_000, "secret"), SelectionLimitError::TooDeep)]
+    #[case::fragment_fan_out(fragment_fan_out(40, "secret"), SelectionLimitError::TooLarge)]
+    #[case::typed_inline_fragment_fan_out(
+        inline_fragment_fan_out(40),
+        SelectionLimitError::TooLarge
+    )]
+    #[case::nested_fields(nested_selections(200, "l { ", "} "), SelectionLimitError::TooDeep)]
+    fn operation_over_selection_limits_is_rejected(
+        #[case] source: String,
+        #[case] expected: SelectionLimitError,
+        #[values(false, true)] enable_output_schema: bool,
+    ) {
+        let result = load_tree_operation(source, enable_output_schema);
+
+        assert!(matches!(
+            result,
+            Err(OperationError::SelectionLimit { operation, source })
+                if operation == "Q" && source == expected
+        ));
+    }
+
+    #[rstest::rstest]
+    #[case::fragment_cycle(
+        "query Q { ... { l { ...F } } } fragment F on T { l { ...F } }".to_string(),
+        SelectionLimitError::TooDeep
+    )]
+    #[case::fragment_chain(
+        fragment_chain(20_000, "secret").replacen("{ ...F0 }", "{ ... { ...F0 } }", 1),
+        SelectionLimitError::TooDeep
+    )]
+    #[case::fragment_fan_out(
+        fragment_fan_out(16, "secret").replacen("{ ...F0 }", "{ ... { ...F0 } }", 1),
+        SelectionLimitError::TooLarge
+    )]
+    fn operation_over_selection_limits_under_untyped_inline_fragment_is_rejected(
+        #[case] source: String,
+        #[case] expected: SelectionLimitError,
+    ) {
+        let result = load_tree_operation(source, true);
+
+        assert!(matches!(
+            result,
+            Err(OperationError::SelectionLimit { operation, source })
+                if operation == "Q" && source == expected
+        ));
+    }
+
+    #[test]
+    fn operation_with_nested_fields_on_union_is_rejected() {
+        let schema = Schema::parse(
+            "union U = A | B type A { u: U } type B { u: U } type Query { u: U }",
+            "schema.graphql",
+        )
+        .unwrap()
+        .validate()
+        .unwrap();
+        let source = format!(
+            "query Q {{ {}__typename{} }}",
+            "u { ".repeat(16),
+            "} ".repeat(16)
+        );
+
+        let result = RawOperation::from((source, None)).into_operation(
+            &schema,
+            None,
+            MutationMode::All,
+            false,
+            false,
+            false,
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+        );
+
+        assert!(matches!(
+            result,
+            Err(OperationError::SelectionLimit { operation, source })
+                if operation == "Q" && source == SelectionLimitError::TooLarge
+        ));
+    }
+
+    const USER_SCHEMA: &str = "type Query { me: User } \
+        type User { id: ID name: String best: User friends(\"Page size\" first: Int): Conn } \
+        type Conn { edges: [Edge] } type Edge { node: User }";
+
+    const UNION_SCHEMA: &str = "union U = A | B type Query { u: U } \
+        type A { u(\"Page size\" first: Int): U secret: String } type B { secret: String }";
+
+    /// `spreads` fragments on `User`, each spreading the next one inside `open` and `close`.
+    fn user_fragment_chain(spreads: usize, open: &str, close: &str) -> String {
+        let mut query = String::from("query Q { me { ...F0 } }");
+        for i in 1..spreads {
+            query.push_str(&format!(
+                " fragment F{} on User {{ id name {open}...F{i} {close}}}",
+                i - 1
+            ));
+        }
+        query.push_str(&format!(" fragment F{} on User {{ id name }}", spreads - 1));
+        query
+    }
+
+    /// A union of `members` types, selected at `positions` aliases.
+    fn union_selected_at(members: usize, positions: usize) -> (String, String) {
+        let names: Vec<String> = (0..members).map(|i| format!("M{i}")).collect();
+        let types: String = names
+            .iter()
+            .map(|name| format!(" type {name} {{ id: ID }}"))
+            .collect();
+        let schema = format!(
+            "union U = {} type Query {{ u: U }}{types}",
+            names.join(" | ")
+        );
+        let fields: String = (0..positions)
+            .map(|i| format!("a{i}: u {{ __typename }} "))
+            .collect();
+        (schema, format!("query Q {{ {fields}}}"))
+    }
+
+    #[rstest::rstest]
+    #[case::fragments_three_fields_apart(
+        USER_SCHEMA,
+        user_fragment_chain(7, "friends { edges { node { ", "} } } ")
+    )]
+    #[case::long_chain_three_fields_apart(
+        USER_SCHEMA,
+        user_fragment_chain(50, "friends { edges { node { ", "} } } ")
+    )]
+    #[case::fragments_one_field_apart(USER_SCHEMA, user_fragment_chain(13, "best { ", "} "))]
+    #[case::typed_inline_fragments(TREE_SCHEMA, nested_selections(13, "l { ... on T { ", "} } "))]
+    #[case::long_typed_inline_fragments(
+        TREE_SCHEMA,
+        nested_selections(60, "l { ... on T { ", "} } ")
+    )]
+    #[case::fragments_on_union_member(
+        UNION_SCHEMA,
+        nested_selections(13, "u { ... on A { ", "} } ")
+    )]
+    #[case::long_fragments_on_union_member(
+        UNION_SCHEMA,
+        nested_selections(40, "u { ... on A { ", "} } ")
+    )]
+    fn operation_with_nested_fragments_loads(
+        #[case] schema: &str,
+        #[case] source: String,
+        #[values(false, true)] enable_output_schema: bool,
+    ) {
+        let operation = load_schema_operation(schema, source, enable_output_schema).unwrap();
+
+        assert!(operation.is_some());
+    }
+
+    #[rstest::rstest]
+    #[case::many_positions(union_selected_at(10, 1_001))]
+    #[case::many_members_and_positions(union_selected_at(30, 334))]
+    #[case::many_members(union_selected_at(300, 34))]
+    fn operation_selecting_a_union_many_times_loads(
+        #[case] (schema, source): (String, String),
+        #[values(false, true)] enable_output_schema: bool,
+    ) {
+        let operation = load_schema_operation(&schema, source, enable_output_schema).unwrap();
+
+        assert!(operation.is_some());
+    }
+
+    #[test]
+    fn variable_description_under_nested_fragment_appears_once() {
+        let source = "query Q($size: Int) { me { ...F } } \
+            fragment F on User { best { ...G } } \
+            fragment G on User { friends(first: $size) { edges { node { id } } } }";
+
+        let operation = load_schema_operation(USER_SCHEMA, source.to_string(), false)
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(
+            operation.tool.input_schema["properties"]["size"]["description"],
+            "Page size"
+        );
+    }
+
+    #[test]
+    fn variable_description_in_fragment_on_union_member_appears_once() {
+        let source = "query Q($size: Int) { u { ... on A { u(first: $size) { __typename } } } }";
+
+        let operation = load_schema_operation(UNION_SCHEMA, source.to_string(), false)
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(
+            operation.tool.input_schema["properties"]["size"]["description"],
+            "Page size"
+        );
+    }
+
+    #[rstest::rstest]
+    fn operation_at_depth_limit_loads(#[values(false, true)] enable_output_schema: bool) {
+        let source = nested_selections(199, "l { ", "} ");
+
+        let operation = load_tree_operation(source, enable_output_schema).unwrap();
+
+        assert!(operation.is_some());
+    }
+
+    #[test]
+    fn operation_over_client_token_limit_loads() {
+        let source = format!("query Q {{ secret{} }}", ",".repeat(200_000));
+
+        assert!(matches!(
+            super::client_operation_defs(&source, true),
+            Err(OperationError::TokenLimit { limit: 100_000 })
+        ));
+
+        let operation = load_tree_operation(source, true).unwrap();
+
+        assert!(operation.is_some());
+    }
+
+    #[test]
+    fn reused_fragment_without_cycle_loads() {
+        let source = "query Q { l { ...F } r { ...F } } \
+            fragment F on T { secret l { ...G } r { ...G } } \
+            fragment G on T { secret }";
+
+        let operation = load_tree_operation(source.to_string(), true)
+            .unwrap()
+            .unwrap();
+
+        insta::assert_snapshot!(
+            operation.tool.description.unwrap(),
+            @r"
+        The returned value is optional and has type `T`
+        ---
+        The returned value is optional and has type `T`
+        ---
+        interface T {
+          l: T
+          r: T
+          secret: String
+        }
+        "
         );
     }
 

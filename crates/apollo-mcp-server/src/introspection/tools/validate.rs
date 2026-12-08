@@ -1,4 +1,5 @@
-use crate::operations::operation_defs;
+use crate::errors::client_diagnostics;
+use crate::operations::client_operation_defs;
 use crate::schema_from_type;
 use apollo_compiler::Schema;
 use apollo_compiler::parser::Parser;
@@ -59,11 +60,11 @@ impl Validate {
             }
         };
 
-        if let Err(e) = operation_defs(&input.operation, true, None) {
-            return CallToolResult::error(vec![ContentBlock::text(e.to_string())]);
+        if let Err(e) = client_operation_defs(&input.operation, true) {
+            return CallToolResult::error(vec![ContentBlock::text(e.client_message())]);
         }
 
-        if operation_defs(&input.operation, true, None)
+        if client_operation_defs(&input.operation, true)
             .ok()
             .flatten()
             .is_none()
@@ -77,7 +78,9 @@ impl Validate {
             .and_then(|p| p.validate(&schema_guard))
         {
             Ok(_) => CallToolResult::success(vec![ContentBlock::text("Operation is valid")]),
-            Err(e) => CallToolResult::error(vec![ContentBlock::text(e.to_string())]),
+            Err(e) => {
+                CallToolResult::error(vec![ContentBlock::text(client_diagnostics(&e.errors))])
+            }
         }
     }
 }
@@ -108,6 +111,26 @@ mod tests {
         assert!(result.is_error.is_none() || !result.is_error.unwrap());
     }
 
+    // Each comma is one token. `query Q { id }` is 10 tokens.
+    #[rstest::rstest]
+    #[case::at_limit(99_990, None)]
+    #[case::over_limit(99_991, Some("Operation has more than 100000 tokens"))]
+    #[tokio::test]
+    async fn validate_limits_operation_tokens(#[case] commas: usize, #[case] error: Option<&str>) {
+        let validate = Validate::new(SCHEMA.clone(), None);
+        let operation = format!("query Q {{ id{} }}", ",".repeat(commas));
+
+        let result = validate.execute(json!({ "operation": operation })).await;
+
+        match error {
+            Some(message) => {
+                assert_eq!(result.is_error, Some(true));
+                assert_eq!(result.content, vec![ContentBlock::text(message)]);
+            }
+            None => assert_ne!(result.is_error, Some(true)),
+        }
+    }
+
     #[tokio::test]
     async fn validate_invalid_graphql_query() {
         let validate = Validate::new(SCHEMA.clone(), None);
@@ -136,5 +159,53 @@ mod tests {
         });
         let result = validate.execute(input).await;
         assert!(result.is_error == Some(true));
+    }
+
+    fn error_text(result: &CallToolResult) -> String {
+        assert_eq!(result.is_error, Some(true));
+        result.content[0]
+            .as_text()
+            .map(|content| content.text.clone())
+            .unwrap_or_default()
+    }
+
+    #[rstest::rstest]
+    #[case::syntax_errors(
+        "query Q {\n  id\n  hello(name: \"a\"\n",
+        "Could not parse GraphQL document:\n\
+         3:19: syntax error: expected R_PAREN, got EOF\n\
+         3:19: syntax error: expected R_CURLY, got EOF"
+    )]
+    #[case::schema_errors(
+        "query Q {\n  nope\n  id { x }\n  other\n}",
+        "2:3: type `Query` does not have a field `nope`\n\
+         3:3: field selection of scalar type `ID` must not have subselections\n\
+         4:3: type `Query` does not have a field `other`"
+    )]
+    #[tokio::test]
+    async fn validate_lists_errors_with_positions(#[case] operation: &str, #[case] expected: &str) {
+        let validate = Validate::new(SCHEMA.clone(), None);
+
+        let result = validate.execute(json!({ "operation": operation })).await;
+
+        assert_eq!(error_text(&result), expected);
+    }
+
+    #[rstest::rstest]
+    #[case::syntax_errors("} ".repeat(16_384), "... and 16374 more errors")]
+    #[case::schema_errors(
+        format!("query Q {{ {}{}}}", "nope ".repeat(100), " ".repeat(32_768)),
+        "... and 90 more errors"
+    )]
+    #[case::one_more_error(format!("query Q {{ {}}}", "nope ".repeat(11)), "... and 1 more error")]
+    #[case::long_name(format!("query Q {{ {} }}", "a".repeat(32_768)), "aaa...")]
+    #[tokio::test]
+    async fn validate_bounds_error_size(#[case] operation: String, #[case] ending: &str) {
+        let validate = Validate::new(SCHEMA.clone(), None);
+
+        let text = error_text(&validate.execute(json!({ "operation": operation })).await);
+
+        assert!(text.len() < 4096, "error is {} bytes", text.len());
+        assert!(text.ends_with(ending), "{text}");
     }
 }

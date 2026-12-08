@@ -21,6 +21,7 @@ use tracing::warn;
 
 use crate::custom_scalar_map::CustomScalarMap;
 use crate::operations::private_fields::PrivateFieldTree;
+use crate::schema_tree_shake::{SelectionLimitError, SelectionLimits};
 
 /// Generate a JSON Schema for the output of a GraphQL operation.
 ///
@@ -33,8 +34,9 @@ pub fn selection_set_to_schema(
     custom_scalar_map: Option<&CustomScalarMap>,
     named_fragments: &HashMap<String, Node<apollo_compiler::ast::FragmentDefinition>>,
     private_tree: Option<&PrivateFieldTree>,
-) -> JSONSchema {
+) -> Result<JSONSchema, SelectionLimitError> {
     let mut definitions = Map::new();
+    let mut limits = SelectionLimits::default();
     let implementers = OnceCell::new();
 
     let schema = build_selection_set_schema(
@@ -45,9 +47,11 @@ pub fn selection_set_to_schema(
         custom_scalar_map,
         named_fragments,
         &mut definitions,
+        &mut limits,
         private_tree.unwrap_or(&PrivateFieldTree::default()),
         false,
     );
+    limits.result()?;
 
     // Wrap in standard GraphQL response envelope
     let mut response_schema = json_schema!({
@@ -95,7 +99,7 @@ pub fn selection_set_to_schema(
             .insert("definitions".to_string(), definitions.into());
     }
 
-    response_schema
+    Ok(response_schema)
 }
 
 /// A field and the concrete members on which its enclosing fragments apply.
@@ -124,7 +128,7 @@ fn has_conditional_directive(directives: &apollo_compiler::ast::DirectiveList) -
 
 /// Expand the fragment graph once per selection set. The visited key includes the
 /// applicable members because the same named fragment can occur under different
-/// type conditions. Validated GraphQL documents do not contain fragment cycles.
+/// type conditions.
 #[allow(clippy::too_many_arguments)]
 fn collect_selected_fields<'a>(
     selection_set: &'a [Selection],
@@ -136,6 +140,7 @@ fn collect_selected_fields<'a>(
     graphql_schema: &'a GraphQLSchema,
     named_fragments: &'a HashMap<String, Node<apollo_compiler::ast::FragmentDefinition>>,
     visited: &mut HashSet<(String, Vec<usize>, bool)>,
+    limits: &mut SelectionLimits,
     fields: &mut Vec<SelectedField<'a>>,
 ) {
     for selection in selection_set {
@@ -162,7 +167,7 @@ fn collect_selected_fields<'a>(
                     next,
                     graphql_schema,
                 );
-                if !matching.is_empty() {
+                if !matching.is_empty() && limits.follow_fragment() && limits.enter() {
                     collect_selected_fields(
                         &fragment.selection_set,
                         next,
@@ -173,8 +178,10 @@ fn collect_selected_fields<'a>(
                         graphql_schema,
                         named_fragments,
                         visited,
+                        limits,
                         fields,
                     );
+                    limits.leave();
                 }
             }
             Selection::FragmentSpread(spread) => {
@@ -195,6 +202,8 @@ fn collect_selected_fields<'a>(
                             matching.clone(),
                             spread_gated,
                         ))
+                        && limits.follow_fragment()
+                        && limits.enter()
                     {
                         collect_selected_fields(
                             &fragment.selection_set,
@@ -206,8 +215,10 @@ fn collect_selected_fields<'a>(
                             graphql_schema,
                             named_fragments,
                             visited,
+                            limits,
                             fields,
                         );
+                        limits.leave();
                     }
                 }
             }
@@ -254,6 +265,7 @@ fn build_selection_set_schema(
     custom_scalar_map: Option<&CustomScalarMap>,
     named_fragments: &HashMap<String, Node<apollo_compiler::ast::FragmentDefinition>>,
     definitions: &mut Map<String, Value>,
+    limits: &mut SelectionLimits,
     private_tree: &PrivateFieldTree,
     optional_subtree: bool,
 ) -> JSONSchema {
@@ -290,6 +302,7 @@ fn build_selection_set_schema(
         graphql_schema,
         named_fragments,
         &mut HashSet::new(),
+        limits,
         &mut fields,
     );
     let mut seen_keys = HashSet::new();
@@ -310,6 +323,7 @@ fn build_selection_set_schema(
         custom_scalar_map,
         named_fragments,
         definitions,
+        limits,
         private_tree,
         optional_subtree,
         &duplicate_keys,
@@ -342,7 +356,7 @@ fn build_selection_set_schema(
             !common_keys.contains(key)
                 && !private_tree
                     .children
-                    .get(key)
+                    .get(key.as_str())
                     .is_some_and(|child| child.is_private)
         })
         .collect();
@@ -383,7 +397,7 @@ fn build_selection_set_schema(
         if group_counts.get(index).copied().unwrap_or_default() < 2
             || private_tree
                 .children
-                .get(&response_key(field.field))
+                .get(response_key(field.field).as_str())
                 .is_some_and(|child| child.is_private)
         {
             continue;
@@ -397,6 +411,7 @@ fn build_selection_set_schema(
             custom_scalar_map,
             named_fragments,
             definitions,
+            limits,
             private_tree,
             optional_subtree,
             &duplicate_keys,
@@ -424,6 +439,7 @@ fn build_selection_set_schema(
             custom_scalar_map,
             named_fragments,
             definitions,
+            limits,
             private_tree,
             optional_subtree,
             &duplicate_keys,
@@ -466,6 +482,7 @@ fn build_fields_schema(
     custom_scalar_map: Option<&CustomScalarMap>,
     named_fragments: &HashMap<String, Node<apollo_compiler::ast::FragmentDefinition>>,
     definitions: &mut Map<String, Value>,
+    limits: &mut SelectionLimits,
     private_tree: &PrivateFieldTree,
     optional_subtree: bool,
     duplicate_keys: &HashSet<String>,
@@ -478,7 +495,7 @@ fn build_fields_schema(
         let key = response_key(field);
         if private_tree
             .children
-            .get(&key)
+            .get(key.as_str())
             .is_some_and(|child| child.is_private)
         {
             continue;
@@ -495,7 +512,11 @@ fn build_fields_schema(
             {
                 required.push(key.clone());
             }
-            let child_private_tree = private_tree.children.get(&key).cloned().unwrap_or_default();
+            let child_private_tree = private_tree
+                .children
+                .get(key.as_str())
+                .cloned()
+                .unwrap_or_default();
             // Every occurrence's schema applies to a merged key, so a gated one must not
             // impose its nested requirements when another occurrence is selected alone.
             let child_optional =
@@ -508,6 +529,7 @@ fn build_fields_schema(
                 custom_scalar_map,
                 named_fragments,
                 definitions,
+                limits,
                 definition.description.as_ref().map(ToString::to_string),
                 &child_private_tree,
                 child_optional,
@@ -562,10 +584,14 @@ fn build_field_schema(
     custom_scalar_map: Option<&CustomScalarMap>,
     named_fragments: &HashMap<String, Node<apollo_compiler::ast::FragmentDefinition>>,
     definitions: &mut Map<String, Value>,
+    limits: &mut SelectionLimits,
     description: Option<String>,
     private_tree: &PrivateFieldTree,
     optional_subtree: bool,
 ) -> JSONSchema {
+    if !limits.enter() {
+        return json_schema!({});
+    }
     let schema = type_to_output_schema(
         field_type,
         &field.selection_set,
@@ -574,9 +600,11 @@ fn build_field_schema(
         custom_scalar_map,
         named_fragments,
         definitions,
+        limits,
         private_tree,
         optional_subtree,
     );
+    limits.leave();
 
     with_description(schema, description)
 }
@@ -591,6 +619,7 @@ fn type_to_output_schema(
     custom_scalar_map: Option<&CustomScalarMap>,
     named_fragments: &HashMap<String, Node<apollo_compiler::ast::FragmentDefinition>>,
     definitions: &mut Map<String, Value>,
+    limits: &mut SelectionLimits,
     private_tree: &PrivateFieldTree,
     optional_subtree: bool,
 ) -> JSONSchema {
@@ -604,6 +633,7 @@ fn type_to_output_schema(
             custom_scalar_map,
             named_fragments,
             definitions,
+            limits,
             private_tree,
             optional_subtree,
         ),
@@ -616,6 +646,7 @@ fn type_to_output_schema(
                 custom_scalar_map,
                 named_fragments,
                 definitions,
+                limits,
                 private_tree,
                 optional_subtree,
             );
@@ -636,6 +667,7 @@ fn type_to_output_schema(
                 custom_scalar_map,
                 named_fragments,
                 definitions,
+                limits,
                 private_tree,
                 optional_subtree,
             );
@@ -652,6 +684,7 @@ fn type_to_output_schema(
                 custom_scalar_map,
                 named_fragments,
                 definitions,
+                limits,
                 private_tree,
                 optional_subtree,
             );
@@ -675,6 +708,7 @@ fn named_type_to_output_schema(
     custom_scalar_map: Option<&CustomScalarMap>,
     named_fragments: &HashMap<String, Node<apollo_compiler::ast::FragmentDefinition>>,
     definitions: &mut Map<String, Value>,
+    limits: &mut SelectionLimits,
     private_tree: &PrivateFieldTree,
     optional_subtree: bool,
 ) -> JSONSchema {
@@ -712,6 +746,7 @@ fn named_type_to_output_schema(
                         custom_scalar_map,
                         named_fragments,
                         definitions,
+                        limits,
                         private_tree,
                         optional_subtree,
                     )
@@ -731,6 +766,7 @@ fn named_type_to_output_schema(
                         custom_scalar_map,
                         named_fragments,
                         definitions,
+                        limits,
                         private_tree,
                         optional_subtree,
                     )
@@ -750,6 +786,7 @@ fn named_type_to_output_schema(
                         custom_scalar_map,
                         named_fragments,
                         definitions,
+                        limits,
                         private_tree,
                         optional_subtree,
                     )
@@ -909,7 +946,8 @@ mod tests {
             None,
             &HashMap::new(),
             None,
-        );
+        )
+        .unwrap();
 
         insta::assert_snapshot!(serde_json::to_string_pretty(&output_schema).unwrap());
     }
@@ -956,7 +994,8 @@ mod tests {
             None,
             &HashMap::new(),
             None,
-        );
+        )
+        .unwrap();
 
         insta::assert_snapshot!(serde_json::to_string_pretty(&output_schema).unwrap());
     }
@@ -1002,7 +1041,8 @@ mod tests {
             None,
             &HashMap::new(),
             None,
-        );
+        )
+        .unwrap();
 
         let validator = jsonschema::validator_for(&serde_json::to_value(&output_schema).unwrap())
             .expect("emitted output schema should itself be a valid JSON Schema");
@@ -1059,7 +1099,8 @@ mod tests {
             None,
             &HashMap::new(),
             None,
-        );
+        )
+        .unwrap();
 
         let validator = jsonschema::validator_for(&serde_json::to_value(&output_schema).unwrap())
             .expect("emitted output schema should itself be a valid JSON Schema");
@@ -1106,7 +1147,7 @@ mod tests {
         );
 
         let named_fragments = collect_named_fragments(&doc);
-        let private_tree = collect_private_fields(&selection_set, &named_fragments);
+        let private_tree = collect_private_fields(&selection_set, &named_fragments).unwrap();
 
         let query_type = schema.types.get("Query").unwrap();
         let output_schema = selection_set_to_schema(
@@ -1116,7 +1157,8 @@ mod tests {
             None,
             &HashMap::new(),
             Some(&private_tree),
-        );
+        )
+        .unwrap();
 
         insta::assert_snapshot!(serde_json::to_string_pretty(&output_schema).unwrap());
     }
@@ -1153,7 +1195,7 @@ mod tests {
 
         let (doc, selection_set) = parse_operation(query);
         let named_fragments = collect_named_fragments(&doc);
-        let private_tree = collect_private_fields(&selection_set, &named_fragments);
+        let private_tree = collect_private_fields(&selection_set, &named_fragments).unwrap();
 
         let query_type = schema.types.get("Query").unwrap();
         let output_schema = selection_set_to_schema(
@@ -1163,7 +1205,8 @@ mod tests {
             None,
             &named_fragments,
             Some(&private_tree),
-        );
+        )
+        .unwrap();
 
         let output_str = serde_json::to_string_pretty(&output_schema).unwrap();
         assert!(
@@ -1203,7 +1246,7 @@ mod tests {
 
         let (doc, selection_set) = parse_operation(query);
         let named_fragments = collect_named_fragments(&doc);
-        let private_tree = collect_private_fields(&selection_set, &named_fragments);
+        let private_tree = collect_private_fields(&selection_set, &named_fragments).unwrap();
 
         let query_type = schema.types.get("Query").unwrap();
         let output_schema = selection_set_to_schema(
@@ -1213,7 +1256,8 @@ mod tests {
             None,
             &HashMap::new(),
             Some(&private_tree),
-        );
+        )
+        .unwrap();
 
         let output_str = serde_json::to_string_pretty(&output_schema).unwrap();
         assert!(
@@ -1291,7 +1335,8 @@ mod tests {
             None,
             &named_fragments,
             None,
-        );
+        )
+        .unwrap();
 
         let mut required = BTreeSet::new();
         user_required_keys(&output_schema.into(), &mut required);
@@ -1354,6 +1399,7 @@ mod tests {
             &named_fragments,
             None,
         )
+        .unwrap()
         .into();
 
         assert_eq!(

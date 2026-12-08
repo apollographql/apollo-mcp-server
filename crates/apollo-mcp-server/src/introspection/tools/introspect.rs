@@ -19,6 +19,9 @@ use super::description::append_description_hint;
 /// The name of the tool to get GraphQL schema type information
 pub const INTROSPECT_TOOL_NAME: &str = "introspect";
 
+/// The greatest depth a client can ask for.
+const MAX_DEPTH: usize = 100;
+
 /// A tool to get detailed information about specific types from the GraphQL schema.
 #[derive(Clone)]
 pub struct Introspect {
@@ -33,7 +36,7 @@ pub struct Introspect {
 pub struct Input {
     /// The name of the type to get information about.
     type_name: String,
-    /// How far to recurse the type hierarchy. Use 0 for no limit. Defaults to 1.
+    /// How far to recurse the type hierarchy, up to 100. Use 0 for the maximum. Defaults to 1.
     #[serde(default = "default_depth")]
     depth: usize,
 }
@@ -67,6 +70,11 @@ impl Introspect {
 
     #[tracing::instrument(skip(self))]
     pub async fn execute(&self, input: Input) -> Result<CallToolResult, McpError> {
+        if input.depth > MAX_DEPTH {
+            return Ok(CallToolResult::error(vec![ContentBlock::text(format!(
+                "Depth must be {MAX_DEPTH} or less. Use 0 for the maximum."
+            ))]));
+        }
         let schema = self.schema.read().await;
         let type_name = input.type_name.as_str();
         let mut tree_shaker = SchemaTreeShaker::new(&schema);
@@ -74,11 +82,11 @@ impl Introspect {
             Some(extended_type) => tree_shaker.retain_type(
                 extended_type,
                 None,
-                if input.depth > 0 {
-                    DepthLimit::Limited(input.depth)
+                DepthLimit::Limited(if input.depth > 0 {
+                    input.depth
                 } else {
-                    DepthLimit::Unlimited
-                },
+                    MAX_DEPTH
+                }),
             ),
             None => {
                 let hint = schema
@@ -354,5 +362,162 @@ mod tests {
             result,
             CallToolResult::error(vec![ContentBlock::text(message)])
         );
+    }
+
+    const PLATFORM_API_SCHEMA: &str =
+        include_str!("../../../../apollo-mcp-registry/src/platform_api/platform-api.graphql");
+    const SPACE_DEVS_SCHEMA: &str =
+        include_str!("../../../../../examples/TheSpaceDevs/api.graphql");
+
+    #[rstest]
+    #[case::test_schema(TEST_SCHEMA)]
+    #[case::platform_api(PLATFORM_API_SCHEMA)]
+    #[case::space_devs(SPACE_DEVS_SCHEMA)]
+    #[tokio::test]
+    async fn introspect_depth_0_returns_every_reachable_type(#[case] source_text: &str) {
+        let schema = Schema::parse_and_validate(source_text, "schema.graphql").unwrap();
+        let subscription = schema.root_operation(OperationType::Subscription).cloned();
+        let introspect = Introspect::new(
+            Arc::new(RwLock::new(schema.clone())),
+            Some("Query".to_string()),
+            Some("Mutation".to_string()),
+            false,
+            None,
+        );
+
+        for (type_name, extended_type) in &schema.types {
+            if extended_type.is_scalar() || extended_type.is_enum() {
+                continue;
+            }
+            let mut tree_shaker = SchemaTreeShaker::new(&schema);
+            tree_shaker.retain_type(extended_type, None, DepthLimit::Unlimited);
+            let expected = tree_shaker
+                .shaken()
+                .unwrap_or_else(|schema| schema.partial)
+                .types
+                .values()
+                .filter(|ty| !ty.is_built_in() && Some(ty.name()) != subscription.as_ref())
+                .map(|ty| ContentBlock::text(ty.serialize().to_string()))
+                .collect::<Vec<_>>();
+
+            let result = introspect
+                .execute(Input {
+                    type_name: type_name.to_string(),
+                    depth: 0,
+                })
+                .await
+                .expect("Introspect execution failed");
+
+            assert_eq!(result.content, expected, "from {type_name}");
+        }
+    }
+
+    /// A schema of types that each refer to the next one.
+    fn chain_schema(types: usize) -> String {
+        let mut sdl = String::from("type Query { t: T0 }\n");
+        for i in 0..types {
+            sdl.push_str(&format!("type T{i} {{ x: T{} }}\n", i + 1));
+        }
+        sdl.push_str(&format!("scalar T{types}\n"));
+        sdl
+    }
+
+    /// A schema of types whose fields refer to arbitrary other types.
+    fn random_schema(types: usize, fields: usize) -> String {
+        let mut state: u64 = 0x2545_F491_4F6C_DD1D;
+        let mut sdl = String::from("type Query { t: T0 }\n");
+        for i in 0..types {
+            sdl.push_str(&format!("type T{i} {{"));
+            for f in 0..fields {
+                state = state
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                let target = (state >> 33) as usize % types;
+                sdl.push_str(&format!(" f{f}: T{target}"));
+            }
+            sdl.push_str(" }\n");
+        }
+        sdl
+    }
+
+    /// Runs the tool on a thread with the stack size of a server worker thread.
+    fn introspect_on_worker_stack(sdl: String, type_name: &str, depth: usize) -> CallToolResult {
+        let schema = Schema::parse_and_validate(sdl, "schema.graphql").unwrap();
+        let introspect = Introspect::new(
+            Arc::new(RwLock::new(schema)),
+            Some("Query".to_string()),
+            None,
+            false,
+            None,
+        );
+        let input = Input {
+            type_name: type_name.to_string(),
+            depth,
+        };
+        std::thread::Builder::new()
+            .stack_size(2 * 1024 * 1024)
+            .spawn(move || {
+                tokio::runtime::Builder::new_current_thread()
+                    .build()
+                    .unwrap()
+                    .block_on(introspect.execute(input))
+                    .unwrap()
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+    }
+
+    #[rstest]
+    #[case::chain_depth_0(chain_schema(3000), 0, 100)]
+    #[case::chain_depth_100(chain_schema(3000), 100, 100)]
+    #[case::random_depth_0(random_schema(4000, 10), 0, 4000)]
+    #[case::random_depth_100(random_schema(4000, 10), 100, 4000)]
+    fn introspect_large_schema_stops_at_the_greatest_depth(
+        #[case] sdl: String,
+        #[case] depth: usize,
+        #[case] types: usize,
+    ) {
+        let result = introspect_on_worker_stack(sdl, "T0", depth);
+
+        assert_ne!(result.is_error, Some(true));
+        assert_eq!(result.content.len(), types);
+    }
+
+    #[rstest]
+    #[case::at_limit(100, None)]
+    #[case::over_limit(101, Some("Depth must be 100 or less. Use 0 for the maximum."))]
+    #[tokio::test]
+    async fn introspect_limits_depth(
+        schema: Arc<RwLock<Valid<Schema>>>,
+        #[case] depth: usize,
+        #[case] error: Option<&str>,
+    ) {
+        let introspect = Introspect::new(
+            schema,
+            Some("Query".to_string()),
+            Some("Mutation".to_string()),
+            false,
+            None,
+        );
+
+        let result = introspect
+            .execute(Input {
+                type_name: "Query".to_string(),
+                depth,
+            })
+            .await
+            .expect("Introspect execution failed");
+
+        match error {
+            Some(message) => assert_eq!(
+                result,
+                CallToolResult::error(vec![ContentBlock::text(message)])
+            ),
+            None => {
+                assert_ne!(result.is_error, Some(true));
+                assert!(!result.content.is_empty());
+            }
+        }
     }
 }

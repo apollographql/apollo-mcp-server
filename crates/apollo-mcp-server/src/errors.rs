@@ -1,8 +1,13 @@
 use std::net::SocketAddr;
 
 use crate::introspection::tools::search::IndexingError;
-use crate::operations::UnmirrorableVariable;
-use apollo_compiler::{Schema, ast::Document, validation::WithErrors};
+use crate::operations::{PrivateFieldsError, UnmirrorableVariable};
+pub use crate::schema_tree_shake::SelectionLimitError;
+use apollo_compiler::{
+    Schema,
+    ast::Document,
+    validation::{DiagnosticList, WithErrors},
+};
 use apollo_federation::error::FederationError;
 use apollo_mcp_registry::platform_api::operation_collections::error::CollectionError;
 use reqwest::header::{InvalidHeaderName, InvalidHeaderValue};
@@ -37,6 +42,9 @@ pub enum OperationError {
         count: usize,
     },
 
+    #[error("Operation has more than {limit} tokens")]
+    TokenLimit { limit: usize },
+
     #[error(transparent)]
     File(#[from] std::io::Error),
 
@@ -51,6 +59,70 @@ pub enum OperationError {
         operation: String,
         source: UnmirrorableVariable,
     },
+
+    #[error("Operation {operation}: {source}")]
+    SelectionLimit {
+        operation: String,
+        source: SelectionLimitError,
+    },
+
+    #[error("Operation {operation}: {source}")]
+    PrivateFields {
+        operation: String,
+        source: PrivateFieldsError,
+    },
+}
+
+/// The most diagnostics shown to a client for one document.
+const CLIENT_DIAGNOSTIC_LIMIT: usize = 10;
+
+/// The most characters of one diagnostic message shown to a client.
+const CLIENT_DIAGNOSTIC_MESSAGE_LIMIT: usize = 200;
+
+impl OperationError {
+    /// The message for an error in a document sent by a client. Diagnostics are summarized by
+    /// [`client_diagnostics`].
+    pub(crate) fn client_message(&self) -> String {
+        match self {
+            Self::GraphQLDocument(e) => format!(
+                "Could not parse GraphQL document:\n{}",
+                client_diagnostics(&e.errors)
+            ),
+            other => other.to_string(),
+        }
+    }
+}
+
+/// Summarizes the diagnostics of a document sent by a client: one `line:column: message` line for
+/// each of the first [`CLIENT_DIAGNOSTIC_LIMIT`] diagnostics, then a count of the rest. Line
+/// breaks in a message are shown as spaces.
+pub(crate) fn client_diagnostics(errors: &DiagnosticList) -> String {
+    let mut lines: Vec<String> = errors
+        .iter()
+        .take(CLIENT_DIAGNOSTIC_LIMIT)
+        .map(|diagnostic| {
+            let full_message = diagnostic.error.to_string();
+            let mut message: String = full_message
+                .chars()
+                .take(CLIENT_DIAGNOSTIC_MESSAGE_LIMIT)
+                .map(|c| if matches!(c, '\n' | '\r') { ' ' } else { c })
+                .collect();
+            if message.len() < full_message.len() {
+                message.push_str("...");
+            }
+            match diagnostic.line_column_range() {
+                Some(range) => format!("{}:{}: {message}", range.start.line, range.start.column),
+                None => message,
+            }
+        })
+        .collect();
+
+    let remaining = errors.len().saturating_sub(CLIENT_DIAGNOSTIC_LIMIT);
+    if remaining > 0 {
+        let noun = if remaining == 1 { "error" } else { "errors" };
+        lines.push(format!("... and {remaining} more {noun}"));
+    }
+    lines.join("\n")
 }
 
 #[cfg(test)]
@@ -63,6 +135,56 @@ mod tests {
         assert_eq!(
             err.to_string(),
             "Error fetching persisted-query manifest: connection refused"
+        );
+    }
+
+    #[test]
+    fn operation_error_selection_limit_display() {
+        let err = OperationError::SelectionLimit {
+            operation: "GetUser".to_string(),
+            source: SelectionLimitError::TooLarge,
+        };
+        assert_eq!(
+            err.to_string(),
+            "Operation GetUser: fragments are followed more than 10000 times"
+        );
+    }
+
+    #[test]
+    fn operation_error_private_fields_display() {
+        let err = OperationError::PrivateFields {
+            operation: "GetUser".to_string(),
+            source: PrivateFieldsError::FragmentCycle,
+        };
+        assert_eq!(
+            err.to_string(),
+            "Operation GetUser: @private is not supported when fragments form a cycle"
+        );
+    }
+
+    #[rstest::rstest]
+    #[case::line_feed("\\n")]
+    #[case::carriage_return("\\r")]
+    fn client_diagnostics_keeps_each_message_on_one_line(#[case] escape: &str) {
+        let schema = Schema::parse_and_validate(
+            "directive @defer(label: String) on INLINE_FRAGMENT type Query { id: ID }",
+            "schema.graphql",
+        )
+        .unwrap();
+        let spread = format!("... @defer(label: \"x{escape}y\") {{ id }}");
+        let errors = apollo_compiler::parser::Parser::new()
+            .parse_executable(
+                &schema,
+                format!("query Q {{ {spread} {spread} }}"),
+                "operation.graphql",
+            )
+            .and_then(|document| document.validate(&schema))
+            .unwrap_err()
+            .errors;
+
+        assert_eq!(
+            client_diagnostics(&errors),
+            "1:62: `@defer` label `x y` is not unique within the document"
         );
     }
 }

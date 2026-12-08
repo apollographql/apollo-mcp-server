@@ -10,7 +10,7 @@ use apollo_compiler::schema::ExtendedType;
 use apollo_compiler::schema::InputValueDefinition;
 use apollo_compiler::validation::WithErrors;
 use apollo_compiler::{Name, Node, Schema};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use tracing::debug;
 
 struct RootOperationNames {
@@ -73,6 +73,74 @@ impl DepthLimit {
     }
 }
 
+/// Deepest nesting of fields and fragments followed in an operation.
+const MAX_SELECTION_DEPTH: usize = 200;
+
+/// Most fragments followed in an operation. A fragment counts again each time it is
+/// reached.
+const MAX_FRAGMENTS_FOLLOWED: usize = 10_000;
+
+/// An operation's selections are over a limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum SelectionLimitError {
+    #[error(
+        "fields and fragments nest more than {} levels deep",
+        MAX_SELECTION_DEPTH
+    )]
+    TooDeep,
+
+    #[error("fragments are followed more than {} times", MAX_FRAGMENTS_FOLLOWED)]
+    TooLarge,
+
+    #[error("fragments form a cycle")]
+    FragmentCycle,
+}
+
+/// Tracks how far an operation's selections have been followed.
+#[derive(Default)]
+pub(crate) struct SelectionLimits {
+    depth: usize,
+    fragments_followed: usize,
+    /// Set when the operation goes over a limit. Nothing more is followed after that.
+    error: Option<SelectionLimitError>,
+}
+
+impl SelectionLimits {
+    /// Descend one level. Returns false, and records why, once the operation is over a
+    /// limit.
+    pub(crate) fn enter(&mut self) -> bool {
+        if self.error.is_some() {
+            return false;
+        }
+        if self.depth >= MAX_SELECTION_DEPTH {
+            self.error = Some(SelectionLimitError::TooDeep);
+            return false;
+        }
+        self.depth += 1;
+        true
+    }
+
+    /// Count a fragment that is about to be followed. Returns false, and records why,
+    /// once the operation is over a limit.
+    pub(crate) fn follow_fragment(&mut self) -> bool {
+        if self.error.is_none() {
+            self.fragments_followed += 1;
+            if self.fragments_followed > MAX_FRAGMENTS_FOLLOWED {
+                self.error = Some(SelectionLimitError::TooLarge);
+            }
+        }
+        self.error.is_none()
+    }
+
+    pub(crate) fn leave(&mut self) {
+        self.depth -= 1;
+    }
+
+    pub(crate) fn result(&self) -> Result<(), SelectionLimitError> {
+        self.error.map_or(Ok(()), Err)
+    }
+}
+
 /// Tree shaker for GraphQL schemas
 pub struct SchemaTreeShaker<'schema> {
     schema: &'schema Schema,
@@ -82,11 +150,16 @@ pub struct SchemaTreeShaker<'schema> {
     operation_type_names: RootOperationNames,
     named_fragments: HashMap<String, Node<FragmentDefinition>>,
     arguments_descriptions: HashMap<String, Vec<String>>,
+    /// Fragments being followed on the current path.
+    open_fragments: HashSet<String>,
+    limits: SelectionLimits,
 }
 
 struct TreeTypeNode {
     retain: bool,
     filtered_field: Option<Vec<String>>,
+    /// The greatest limited depth the type was retained at with all of its fields.
+    retained_depth: usize,
 }
 
 struct TreeDirectiveNode<'schema> {
@@ -113,6 +186,7 @@ impl<'schema> SchemaTreeShaker<'schema> {
                 TreeTypeNode {
                     filtered_field: None,
                     retain: false,
+                    retained_depth: 0,
                 },
             );
         });
@@ -142,6 +216,8 @@ impl<'schema> SchemaTreeShaker<'schema> {
             named_fragments: HashMap::default(),
             operation_type_names: RootOperationNames::new(schema),
             arguments_descriptions: HashMap::default(),
+            open_fragments: HashSet::default(),
+            limits: SelectionLimits::default(),
         }
     }
 
@@ -183,7 +259,7 @@ impl<'schema> SchemaTreeShaker<'schema> {
         operation: &OperationDefinition,
         document: &Document,
         depth_limit: DepthLimit,
-    ) {
+    ) -> Result<(), SelectionLimitError> {
         self.named_fragments = document
             .definitions
             .iter()
@@ -198,7 +274,8 @@ impl<'schema> SchemaTreeShaker<'schema> {
             operation.operation_type,
             Some(&operation.selection_set),
             depth_limit,
-        )
+        );
+        self.limits.result()
     }
 
     /// Return the set of types retained after tree shaking.
@@ -489,6 +566,15 @@ fn retain_fragments(
     for selection in selection_set {
         match selection {
             Selection::FragmentSpread(fragment_spread) => {
+                let fragment_name = fragment_spread.fragment_name.as_str();
+                if !tree_shaker.limits.follow_fragment() {
+                    return;
+                }
+                if !tree_shaker.open_fragments.insert(fragment_name.to_string()) {
+                    tree_shaker.limits.error = Some(SelectionLimitError::FragmentCycle);
+                    return;
+                }
+
                 // Clone the data we need before taking mutable borrow
                 let fragment_info = tree_shaker
                     .named_fragments
@@ -510,10 +596,12 @@ fn retain_fragments(
                         depth_limit,
                     );
                 }
+                tree_shaker.open_fragments.remove(fragment_name);
             }
             Selection::InlineFragment(inline_fragment) => {
                 if let Some(type_condition) = &inline_fragment.type_condition
                     && let Some(target_type) = tree_shaker.schema.types.get(type_condition.as_str())
+                    && tree_shaker.limits.follow_fragment()
                 {
                     retain_type(
                         tree_shaker,
@@ -523,17 +611,28 @@ fn retain_fragments(
                     );
                 }
             }
-            Selection::Field(field) => {
-                // Handle nested fragments in field selection sets
-                if !field.selection_set.is_empty() {
-                    retain_fragments(tree_shaker, &field.selection_set, depth_limit.decrement());
-                }
-            }
+            // Fragments under a field are followed when the field itself is walked.
+            Selection::Field(_) => {}
         }
     }
 }
 
 fn retain_type(
+    tree_shaker: &mut SchemaTreeShaker,
+    extended_type: &ExtendedType,
+    selection_set: Option<&Vec<Selection>>,
+    depth_limit: DepthLimit,
+) {
+    // Only an operation's selection sets count toward the depth; schema types are visited once.
+    if selection_set.is_none_or(|selection_set| selection_set.is_empty()) {
+        retain_type_unchecked(tree_shaker, extended_type, selection_set, depth_limit);
+    } else if tree_shaker.limits.enter() {
+        retain_type_unchecked(tree_shaker, extended_type, selection_set, depth_limit);
+        tree_shaker.limits.leave();
+    }
+}
+
+fn retain_type_unchecked(
     tree_shaker: &mut SchemaTreeShaker,
     extended_type: &ExtendedType,
     selection_set: Option<&Vec<Selection>>,
@@ -572,6 +671,16 @@ fn retain_type(
             return;
         }
 
+        // A visit for all fields at a lesser or equal depth retains nothing new.
+        if selection_set.is_none()
+            && let DepthLimit::Limited(depth) = depth_limit
+        {
+            if tree_node.retained_depth >= depth {
+                return;
+            }
+            tree_node.retained_depth = depth;
+        }
+
         tree_node.retain = true;
         if let Some(selected_fields) = selected_fields.as_ref() {
             let additional_fields = selected_fields
@@ -579,13 +688,10 @@ fn retain_type(
                 .map(|f| f.name.to_string())
                 .collect::<Vec<_>>();
 
-            tree_node.filtered_field = Some(
-                [
-                    tree_node.filtered_field.clone().unwrap_or_default(),
-                    additional_fields,
-                ]
-                .concat(),
-            );
+            tree_node
+                .filtered_field
+                .get_or_insert_default()
+                .extend(additional_fields);
         }
     }
 
@@ -796,32 +902,27 @@ fn retain_type(
                             .into_iter()
                             .filter(|selection| match selection {
                                 Selection::Field(_) => true,
-                                Selection::FragmentSpread(fragment) => {
-                                    if let Some(fragment_def) = &tree_shaker
-                                        .named_fragments
-                                        .get(fragment.fragment_name.as_str())
-                                    {
-                                        fragment_def.type_condition == member.as_str()
-                                    } else {
-                                        tracing::error!(
-                                            "fragment {} not found",
-                                            fragment.fragment_name
-                                        );
-                                        false
-                                    }
+                                // Fragments with a type were followed above.
+                                Selection::FragmentSpread(_) => false,
+                                Selection::InlineFragment(fragment) => {
+                                    fragment.type_condition.is_none()
                                 }
-                                Selection::InlineFragment(fragment) => fragment
-                                    .type_condition
-                                    .clone()
-                                    .is_none_or(|type_condition| {
-                                        type_condition.as_str() == member.as_str()
-                                    }),
                             })
                             .collect::<Vec<Selection>>()
                     })
                     .and_then(|s| if s.is_empty() { None } else { Some(s) });
 
-                if selection_set.is_none() || member_selection_set.is_some() {
+                // A member visited with a field that has its own selections counts toward
+                // the same limit as a fragment.
+                let has_nested_selections = member_selection_set.as_ref().is_some_and(|s| {
+                    s.iter().any(|selection| {
+                        matches!(selection, Selection::Field(field) if !field.selection_set.is_empty())
+                    })
+                });
+                if selection_set.is_none()
+                    || (member_selection_set.is_some()
+                        && (!has_nested_selections || tree_shaker.limits.follow_fragment()))
+                {
                     retain_type(
                         tree_shaker,
                         member_type,
@@ -878,7 +979,11 @@ fn retain_directive(
 
 #[cfg(test)]
 mod test {
-    use apollo_compiler::{ast::OperationType, parser::Parser};
+    use std::collections::BTreeSet;
+
+    use apollo_compiler::collections::IndexMap;
+    use apollo_compiler::schema::{ExtendedType, FieldDefinition};
+    use apollo_compiler::{Name, Node, Schema, ast::OperationType, parser::Parser};
     use rstest::{fixture, rstest};
 
     use crate::{
@@ -1020,7 +1125,9 @@ mod test {
         )
         .unwrap()
         .unwrap();
-        shaker.retain_operation(&operation_def, &operation_document, DepthLimit::Unlimited);
+        shaker
+            .retain_operation(&operation_def, &operation_document, DepthLimit::Unlimited)
+            .unwrap();
         assert_eq!(
             shaker.shaken().unwrap().to_string(),
             "type Query {\n  id: UsedInQuery\n}\n\nscalar UsedInQuery\n"
@@ -1261,7 +1368,9 @@ mod test {
         )
         .unwrap()
         .unwrap();
-        shaker.retain_operation(&operation_def, &operation_document, DepthLimit::Unlimited);
+        shaker
+            .retain_operation(&operation_def, &operation_document, DepthLimit::Unlimited)
+            .unwrap();
 
         let id_description = shaker.arguments_descriptions.get("id1");
         let other_description = shaker.arguments_descriptions.get("other");
@@ -1301,7 +1410,9 @@ mod test {
         )
         .unwrap()
         .unwrap();
-        shaker.retain_operation(&operation_def, &operation_document, DepthLimit::Unlimited);
+        shaker
+            .retain_operation(&operation_def, &operation_document, DepthLimit::Unlimited)
+            .unwrap();
 
         let id_description = shaker.arguments_descriptions.get("id");
         let other_description = shaker.arguments_descriptions.get("other2");
@@ -1345,7 +1456,9 @@ mod test {
         )
         .unwrap()
         .unwrap();
-        shaker.retain_operation(&operation_def, &operation_document, DepthLimit::Unlimited);
+        shaker
+            .retain_operation(&operation_def, &operation_document, DepthLimit::Unlimited)
+            .unwrap();
 
         let description = shaker.arguments_descriptions.get("other");
 
@@ -1384,7 +1497,9 @@ mod test {
         )
         .unwrap()
         .unwrap();
-        shaker.retain_operation(&operation_def, &operation_document, DepthLimit::Unlimited);
+        shaker
+            .retain_operation(&operation_def, &operation_document, DepthLimit::Unlimited)
+            .unwrap();
 
         let description = shaker.arguments_descriptions.get("other");
 
@@ -1429,7 +1544,9 @@ mod test {
         .unwrap()
         .unwrap();
 
-        shaker.retain_operation(&operation_def, &operation_document, DepthLimit::Unlimited);
+        shaker
+            .retain_operation(&operation_def, &operation_document, DepthLimit::Unlimited)
+            .unwrap();
 
         let shaken_schema = shaker.shaken().unwrap();
 
@@ -1484,7 +1601,9 @@ mod test {
         .unwrap()
         .unwrap();
 
-        shaker.retain_operation(&operation_def, &operation_document, DepthLimit::Unlimited);
+        shaker
+            .retain_operation(&operation_def, &operation_document, DepthLimit::Unlimited)
+            .unwrap();
 
         let shaken_schema = shaker.shaken().unwrap();
 
@@ -1492,5 +1611,213 @@ mod test {
         assert!(user_type.is_some());
         let post_type = shaken_schema.types.get("Post");
         assert!(post_type.is_some());
+    }
+
+    const TEST_SCHEMA: &str = include_str!("introspection/tools/testdata/schema.graphql");
+    const PLATFORM_API_SCHEMA: &str =
+        include_str!("../../apollo-mcp-registry/src/platform_api/platform-api.graphql");
+
+    /// The types and directives reached from a type within a depth, found by following
+    /// every edge again on every visit. A depth of `None` is no limit.
+    #[derive(Default)]
+    struct Reached {
+        types: BTreeSet<String>,
+        directives: BTreeSet<String>,
+    }
+
+    impl Reached {
+        fn visit_type(&mut self, schema: &Schema, ty: &ExtendedType, depth: Option<usize>) {
+            if depth == Some(0) {
+                return;
+            }
+            let first_visit = self.types.insert(ty.name().to_string());
+            if depth.is_none() && !first_visit {
+                return;
+            }
+            let below = depth.map(|depth| depth - 1);
+
+            for directive in ty.directives().iter() {
+                self.visit_directive(schema, &directive.name, depth);
+            }
+            match ty {
+                ExtendedType::Object(def) => self.visit_fields(schema, &def.fields, depth),
+                ExtendedType::Interface(def) => self.visit_fields(schema, &def.fields, depth),
+                ExtendedType::Union(def) => {
+                    for member in &def.members {
+                        self.visit_named(schema, member, below);
+                    }
+                }
+                ExtendedType::Enum(def) => {
+                    for directive in def.values.values().flat_map(|v| v.directives.iter()) {
+                        self.visit_directive(schema, &directive.name, depth);
+                    }
+                }
+                ExtendedType::Scalar(_) => {}
+                ExtendedType::InputObject(def) => {
+                    for field in def.fields.values() {
+                        self.visit_named(schema, field.ty.inner_named_type(), below);
+                        for directive in field.directives.iter() {
+                            self.visit_directive(schema, &directive.name, depth);
+                        }
+                    }
+                }
+            }
+        }
+
+        fn visit_fields(
+            &mut self,
+            schema: &Schema,
+            fields: &IndexMap<Name, Node<FieldDefinition>>,
+            depth: Option<usize>,
+        ) {
+            let below = depth.map(|depth| depth - 1);
+            for field in fields.values() {
+                self.visit_named(schema, field.ty.inner_named_type(), below);
+                for arg in &field.arguments {
+                    self.visit_named(schema, arg.ty.inner_named_type(), below);
+                }
+                for directive in field.directives.iter() {
+                    self.visit_directive(schema, &directive.name, depth);
+                }
+            }
+        }
+
+        fn visit_named(&mut self, schema: &Schema, name: &str, depth: Option<usize>) {
+            if let Some(ty) = schema.types.get(name) {
+                self.visit_type(schema, ty, depth);
+            }
+        }
+
+        fn visit_directive(&mut self, schema: &Schema, name: &str, depth: Option<usize>) {
+            if let Some(def) = schema.directive_definitions.get(name) {
+                self.directives.insert(name.to_string());
+                for arg in &def.arguments {
+                    self.visit_named(
+                        schema,
+                        arg.ty.inner_named_type(),
+                        depth.map(|depth| depth - 1),
+                    );
+                }
+            }
+        }
+    }
+
+    /// Checks that a shaker retained exactly what was reached, with every field kept.
+    fn assert_retained(schema: &Schema, shaker: &mut SchemaTreeShaker, reached: &Reached) {
+        let shaken = shaker.shaken().unwrap_or_else(|schema| schema.partial);
+
+        let expected_types: BTreeSet<&str> = reached
+            .types
+            .iter()
+            .map(String::as_str)
+            .filter(|name| !schema.types[*name].is_built_in())
+            .collect();
+        let actual_types: BTreeSet<&str> = shaken
+            .types
+            .iter()
+            .filter(|(_, ty)| !ty.is_built_in())
+            .map(|(name, _)| name.as_str())
+            .collect();
+        assert_eq!(actual_types, expected_types);
+
+        let expected_directives: BTreeSet<&str> = reached
+            .directives
+            .iter()
+            .map(String::as_str)
+            .filter(|name| !schema.directive_definitions[*name].is_built_in())
+            .collect();
+        let actual_directives: BTreeSet<&str> = shaken
+            .directive_definitions
+            .iter()
+            .filter(|(_, directive)| !directive.is_built_in())
+            .map(|(name, _)| name.as_str())
+            .collect();
+        assert_eq!(actual_directives, expected_directives);
+
+        for name in actual_types {
+            match (&shaken.types[name], &schema.types[name]) {
+                (ExtendedType::Union(actual), ExtendedType::Union(original)) => {
+                    let actual: Vec<&str> = actual.members.iter().map(|m| m.as_str()).collect();
+                    let expected: Vec<&str> = original
+                        .members
+                        .iter()
+                        .map(|m| m.as_str())
+                        .filter(|m| reached.types.contains(*m))
+                        .collect();
+                    assert_eq!(actual, expected, "members of {name}");
+                }
+                (actual, original) => assert_eq!(
+                    actual.serialize().to_string(),
+                    original.serialize().to_string()
+                ),
+            }
+        }
+    }
+
+    #[rstest]
+    #[case::test_schema(
+        TEST_SCHEMA,
+        &["Query", "Mutation", "User", "Post", "Node", "SearchResult", "CreateUserInput", "UserRole", "__Type"]
+    )]
+    #[case::platform_api(
+        PLATFORM_API_SCHEMA,
+        &["Query", "Mutation", "Graph", "GraphVariant", "ApiKey", "CreateProposalResult", "CheckSchemaAsyncInput", "__Type"]
+    )]
+    fn limited_depth_retains_every_type_within_reach(
+        #[case] source_text: &str,
+        #[case] type_names: &[&str],
+    ) {
+        let schema = Schema::parse_and_validate(source_text, "schema.graphql").unwrap();
+
+        // A depth of 0 stands for no limit.
+        for type_name in type_names {
+            let ty = &schema.types[*type_name];
+            for depth in 0..=6 {
+                let mut shaker = SchemaTreeShaker::new(&schema);
+                let (limit, reference_depth) = match depth {
+                    0 => (DepthLimit::Unlimited, None),
+                    depth => (DepthLimit::Limited(depth), Some(depth)),
+                };
+                shaker.retain_type(ty, None, limit);
+
+                let mut reached = Reached::default();
+                reached.visit_type(&schema, ty, reference_depth);
+                assert_retained(&schema, &mut shaker, &reached);
+            }
+        }
+
+        // One shaker asked for several types at depths that rise and fall.
+        let mut shaker = SchemaTreeShaker::new(&schema);
+        let mut reached = Reached::default();
+        for (type_name, depth) in type_names.iter().zip([2, 5, 1, 3, 4, 1, 6, 2, 3]) {
+            let ty = &schema.types[*type_name];
+            shaker.retain_type(ty, None, DepthLimit::Limited(depth));
+            reached.visit_type(&schema, ty, Some(depth));
+        }
+        assert_retained(&schema, &mut shaker, &reached);
+    }
+
+    #[rstest]
+    #[case::self_reference("type Query { a: A } type A { x: A }", "A", 1_000_000)]
+    #[case::cycle(
+        "type Query { a: A } type A { x: B, y: A } type B { x: A, y: B }",
+        "A",
+        1_000_000
+    )]
+    #[case::introspection_type(TEST_SCHEMA, "__Type", 100)]
+    #[case::platform_api(PLATFORM_API_SCHEMA, "Graph", 100)]
+    fn limited_depth_past_every_type_matches_unlimited(
+        #[case] source_text: &str,
+        #[case] type_name: &str,
+        #[case] depth: usize,
+    ) {
+        let schema = Schema::parse_and_validate(source_text, "schema.graphql").unwrap();
+        let ty = &schema.types[type_name];
+        let mut shaker = SchemaTreeShaker::new(&schema);
+        shaker.retain_type(ty, None, DepthLimit::Limited(depth));
+
+        let mut reached = Reached::default();
+        reached.visit_type(&schema, ty, None);
+        assert_retained(&schema, &mut shaker, &reached);
     }
 }
