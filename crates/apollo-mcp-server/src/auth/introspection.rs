@@ -39,6 +39,10 @@ const CACHE_CAPACITY: usize = 10_000;
 /// Clock skew allowed when checking `exp`, matching the JWT path's default.
 const EXP_LEEWAY_SECS: u64 = 60;
 
+/// How long a failed endpoint discovery stands before the next attempt. Until
+/// then every token is rejected without another round of discovery requests.
+const DISCOVERY_RETRY_INTERVAL: Duration = Duration::from_secs(10);
+
 /// Validate opaque access tokens with OAuth 2.0 Token Introspection (RFC 7662).
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -88,11 +92,13 @@ enum Lookup {
     Pending(InflightIntrospection),
 }
 
-/// The fields of the authorization server metadata introspection needs.
+/// The fields of the authorization server metadata introspection needs. Both
+/// are required, so discovery skips a document that lacks the endpoint and
+/// tries the next well-known URL.
 #[derive(Deserialize)]
 struct IntrospectionMetadata {
     issuer: String,
-    introspection_endpoint: Option<Url>,
+    introspection_endpoint: Url,
 }
 
 struct Endpoint {
@@ -117,6 +123,11 @@ struct IntrospectionResponse {
     exp: Option<u64>,
     #[serde(default)]
     token_type: Option<String>,
+    /// Not in RFC 7662. Servers built on Ory Fosite, such as Hydra, report
+    /// `Bearer` as the `token_type` of a refresh token and tell the two apart
+    /// here.
+    #[serde(default)]
+    token_use: Option<String>,
 }
 
 /// Why an introspection response was not accepted.
@@ -124,6 +135,7 @@ struct IntrospectionResponse {
 enum Rejection {
     Inactive,
     NotBearer,
+    NotAccessToken,
     MissingSubject,
     Expired,
     MissingAudience,
@@ -148,6 +160,8 @@ struct Reporter {
     request_failed: LogThrottle,
 }
 
+/// Validates opaque tokens against one authorization server's introspection
+/// endpoint.
 pub(super) struct Introspector {
     client: reqwest::Client,
     server: Url,
@@ -157,6 +171,8 @@ pub(super) struct Introspector {
     issuers: Vec<String>,
     allow_any_audience: bool,
     endpoint: OnceCell<Endpoint>,
+    /// When endpoint discovery last failed.
+    discovery_failed_at: Mutex<Option<Instant>>,
     cache: Mutex<HashMap<TokenKey, Introspected>>,
     inflight: Mutex<HashMap<TokenKey, InflightIntrospection>>,
     reporter: Reporter,
@@ -179,6 +195,7 @@ impl Introspector {
             issuers: auth.issuers.clone(),
             allow_any_audience: auth.allow_any_audience,
             endpoint: OnceCell::new(),
+            discovery_failed_at: Mutex::new(None),
             cache: Mutex::new(HashMap::new()),
             inflight: Mutex::new(HashMap::new()),
             reporter: Reporter::default(),
@@ -196,8 +213,6 @@ impl Introspector {
             Some(hit) => Some(hit),
             None => match self.join_or_start(key, token.token()) {
                 Lookup::Cached(hit) => Some(hit),
-                // Driven by its awaiting callers, like the JWKS fetch: if every
-                // caller is cancelled, the next caller for this token resumes it.
                 Lookup::Pending(fetch) => fetch.await,
             },
         };
@@ -238,6 +253,9 @@ impl Introspector {
         .boxed()
         .shared();
         inflight.insert(key, fetch.clone());
+        // Slots are keyed by a client-chosen token, so a call must finish and
+        // free its slot even when every caller disconnects.
+        tokio::spawn(fetch.clone());
         Lookup::Pending(fetch)
     }
 
@@ -282,37 +300,54 @@ impl Introspector {
         }
     }
 
-    /// Discovers the introspection endpoint once. A failure is not cached, so
-    /// the next request tries again.
+    /// Discovers the introspection endpoint once. A failed attempt stands for
+    /// `DISCOVERY_RETRY_INTERVAL`, so a broken authorization server costs one
+    /// attempt per interval however many tokens arrive.
     async fn endpoint(&self) -> Option<&Endpoint> {
         self.endpoint
             .get_or_try_init(|| async {
-                let metadata: IntrospectionMetadata =
-                    discover_metadata(&self.client, &self.server, self.timeout)
-                        .await
-                        .ok_or(())?;
-                if !issuer_matches(&self.server, &metadata.issuer) {
-                    tracing::warn!(
-                        server = %self.server,
-                        advertised_issuer = %metadata.issuer,
-                        "Authorization server metadata advertises an issuer that does not match the requested server; rejecting metadata"
-                    );
+                // Attempts run one at a time. A caller that waited behind a
+                // failed one arrives here inside the interval and fails with it.
+                let failed_recently = self
+                    .discovery_failed_at
+                    .lock()
+                    .is_some_and(|at| at.elapsed() < DISCOVERY_RETRY_INTERVAL);
+                if failed_recently {
                     return Err(());
                 }
-                let Some(url) = metadata.introspection_endpoint else {
-                    tracing::warn!(
-                        server = %self.server,
-                        "Authorization server metadata has no `introspection_endpoint`"
-                    );
-                    return Err(());
-                };
-                Ok(Endpoint {
-                    url,
-                    issuer: metadata.issuer,
-                })
+                let endpoint = self.discover().await;
+                if endpoint.is_none() {
+                    *self.discovery_failed_at.lock() = Some(Instant::now());
+                }
+                endpoint.ok_or(())
             })
             .await
             .ok()
+    }
+
+    async fn discover(&self) -> Option<Endpoint> {
+        let Some(metadata) =
+            discover_metadata::<IntrospectionMetadata>(&self.client, &self.server, self.timeout)
+                .await
+        else {
+            tracing::warn!(
+                server = %self.server,
+                "Found no authorization server metadata with an `introspection_endpoint`"
+            );
+            return None;
+        };
+        if !issuer_matches(&self.server, &metadata.issuer) {
+            tracing::warn!(
+                server = %self.server,
+                advertised_issuer = %metadata.issuer,
+                "Authorization server metadata advertises an issuer that does not match the requested server; rejecting metadata"
+            );
+            return None;
+        }
+        Some(Endpoint {
+            url: metadata.introspection_endpoint,
+            issuer: metadata.issuer,
+        })
     }
 
     /// Sends the RFC 7662 §2.1 request. Returns `None` on any transport,
@@ -387,6 +422,13 @@ impl Introspector {
             .is_some_and(|token_type| !token_type.eq_ignore_ascii_case("bearer"))
         {
             return Err(Rejection::NotBearer);
+        }
+        if response
+            .token_use
+            .as_deref()
+            .is_some_and(|token_use| token_use != "access_token")
+        {
+            return Err(Rejection::NotAccessToken);
         }
         let subject = response
             .sub
@@ -499,6 +541,7 @@ mod tests {
             iss: Some(ISSUER.to_string()),
             exp: Some(NOW_SECS + 30),
             token_type: Some("Bearer".to_string()),
+            token_use: None,
         }
     }
 
@@ -531,6 +574,10 @@ mod tests {
         IntrospectionResponse { token_type: Some("refresh_token".to_string()), ..active() },
         Rejection::NotBearer
     )]
+    #[case::refresh_token_labelled_bearer(
+        IntrospectionResponse { token_use: Some("refresh_token".to_string()), ..active() },
+        Rejection::NotAccessToken
+    )]
     #[case::missing_subject(IntrospectionResponse { sub: None, ..active() }, Rejection::MissingSubject)]
     #[case::empty_subject(
         IntrospectionResponse { sub: Some(String::new()), ..active() },
@@ -545,20 +592,23 @@ mod tests {
         IntrospectionResponse { aud: vec!["other".to_string()], ..active() },
         Rejection::AudienceMismatch
     )]
-    fn rejects(#[case] response: IntrospectionResponse, #[case] expected: Rejection) {
+    fn evaluate_rejects(#[case] response: IntrospectionResponse, #[case] expected: Rejection) {
         assert_eq!(evaluate("", response), Err(expected));
     }
 
     #[rstest]
     #[case::lowercase_bearer(IntrospectionResponse { token_type: Some("bearer".to_string()), ..active() })]
     #[case::no_token_type(IntrospectionResponse { token_type: None, ..active() })]
+    #[case::access_token_use(
+        IntrospectionResponse { token_use: Some("access_token".to_string()), ..active() },
+    )]
     #[case::one_of_several_audiences(
         IntrospectionResponse { aud: vec!["other".to_string(), "mcp".to_string()], ..active() },
     )]
     #[case::expired_within_leeway(
         IntrospectionResponse { exp: Some(NOW_SECS - EXP_LEEWAY_SECS), ..active() },
     )]
-    fn accepts(#[case] response: IntrospectionResponse) {
+    fn evaluate_accepts(#[case] response: IntrospectionResponse) {
         assert!(evaluate("", response).is_ok());
     }
 
@@ -643,7 +693,7 @@ mod tests {
     /// keep this alive while the server is used.
     struct MockServer {
         server: mockito::ServerGuard,
-        _metadata: mockito::Mock,
+        metadata: mockito::Mock,
     }
 
     impl MockServer {
@@ -664,10 +714,7 @@ mod tests {
                 .with_body(body)
                 .create_async()
                 .await;
-            Self {
-                server,
-                _metadata: metadata,
-            }
+            Self { server, metadata }
         }
 
         fn introspection(&mut self, token: &str) -> mockito::Mock {
@@ -702,17 +749,39 @@ mod tests {
             .create_async()
             .await;
 
-        let valid = server
+        server
             .introspector(ClientAuthMethod::ClientSecretBasic)
             .validate(bearer("opaque"))
-            .await
-            .expect("token accepted");
+            .await;
 
         mock.assert_async().await;
-        assert_eq!(valid.scopes, vec!["read".to_string()]);
-        assert_eq!(valid.principal.subject, "user-1");
-        assert_eq!(valid.principal.issuer, server.server.url());
-        assert_eq!(valid.token.token(), "opaque");
+    }
+
+    #[tokio::test]
+    async fn accepted_token_carries_introspected_scopes_and_principal() {
+        let mut server = MockServer::new().await;
+        let _mock = server
+            .introspection("opaque")
+            .with_body(active_body(300))
+            .create_async()
+            .await;
+
+        let valid = server
+            .introspector(ClientAuthMethod::default())
+            .validate(bearer("opaque"))
+            .await;
+
+        assert_eq!(
+            valid,
+            Some(ValidToken {
+                token: bearer("opaque"),
+                scopes: vec!["read".to_string()],
+                principal: Principal {
+                    issuer: server.server.url(),
+                    subject: "user-1".to_string(),
+                },
+            })
+        );
     }
 
     #[tokio::test]
@@ -836,6 +905,30 @@ mod tests {
         assert!(introspector.inflight.lock().is_empty());
     }
 
+    #[tokio::test]
+    async fn cancelled_lookup_frees_its_inflight_slot() {
+        let mut server = MockServer::new().await;
+        let _mock = server
+            .introspection("opaque")
+            .with_body(active_body(300))
+            .create_async()
+            .await;
+        let introspector = server.introspector(ClientAuthMethod::default());
+
+        // Poll once so the call starts, then drop it as a client disconnect would.
+        let mut lookup = Box::pin(introspector.validate(bearer("opaque")));
+        assert!(futures::poll!(lookup.as_mut()).is_pending());
+        drop(lookup);
+
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !introspector.inflight.lock().is_empty() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the abandoned call should finish and free its slot");
+    }
+
     #[rstest]
     #[case::server_error(500, "{}")]
     #[case::unparsable_body(200, "not json")]
@@ -893,6 +986,61 @@ mod tests {
 
         mock.assert_async().await;
         assert!(valid.is_none());
+    }
+
+    #[tokio::test]
+    async fn endpoint_is_read_from_a_later_discovery_document() {
+        let mut server = MockServer::with_metadata(|url| format!(r#"{{"issuer":"{url}"}}"#)).await;
+        let url = server.server.url();
+        let _openid_configuration = server
+            .server
+            .mock("GET", "/.well-known/openid-configuration")
+            .with_body(format!(
+                r#"{{"issuer":"{url}","introspection_endpoint":"{url}/introspect"}}"#
+            ))
+            .create_async()
+            .await;
+        let _mock = server
+            .introspection("opaque")
+            .with_body(active_body(300))
+            .create_async()
+            .await;
+
+        let valid = server
+            .introspector(ClientAuthMethod::default())
+            .validate(bearer("opaque"))
+            .await;
+
+        assert!(valid.is_some());
+    }
+
+    #[tokio::test]
+    async fn failed_discovery_is_not_retried_within_the_retry_interval() {
+        let server = MockServer::with_metadata(|url| format!(r#"{{"issuer":"{url}"}}"#)).await;
+        let introspector = server.introspector(ClientAuthMethod::default());
+
+        introspector.validate(bearer("first")).await;
+        introspector.validate(bearer("second")).await;
+
+        // Mockito expects exactly one call unless told otherwise.
+        server.metadata.assert_async().await;
+    }
+
+    #[tokio::test]
+    async fn discovery_is_retried_after_the_retry_interval() {
+        let mut server = MockServer::new().await;
+        let _mock = server
+            .introspection("opaque")
+            .with_body(active_body(300))
+            .create_async()
+            .await;
+        let introspector = server.introspector(ClientAuthMethod::default());
+        *introspector.discovery_failed_at.lock() =
+            Instant::now().checked_sub(DISCOVERY_RETRY_INTERVAL);
+
+        let valid = introspector.validate(bearer("opaque")).await;
+
+        assert!(valid.is_some());
     }
 
     fn fill_cache(introspector: &Introspector, expires_at: Instant) {
