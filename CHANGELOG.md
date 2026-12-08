@@ -4,6 +4,87 @@ All notable changes to this project will be documented in this file.
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.4.0 (2026-12-08)
+
+### Features
+
+#### Split `execute` into separate query and mutation tools - @DaleSeo #961
+
+`execute` runs both queries and mutations, so MCP clients and app directories can't tell reads from writes by the tool alone. Set `introspection.execute.split: true` to expose `execute_query` (read-only) and `execute_mutation` (destructive) in place of `execute`. `execute_mutation` is listed only when `mutation_mode` is `all`. Each tool rejects the other operation type, and `overrides.required_scopes` can gate each one by name.
+
+Without `split`, the model still sees one `execute` tool. Servers with MCP Apps and `execute` enabled now also register `execute_query` and `execute_mutation` as app-only tools, which newer versions of `@apollo/client-ai-apps` call from the app UI. An operation or app tool that already uses one of those names conflicts with them, so rename it before you upgrade.
+
+If you use MCP Apps, upgrade `@apollo/client-ai-apps` before you set `split`, because older versions call `execute` from the app UI.
+
+### Fixes
+
+#### Add titles to the built-in tools - @DaleSeo #963
+
+The built-in tools (`execute`, `execute_query`, `execute_mutation`, `introspect`, `search`, `validate`, and `explorer`) now have a human-readable title, such as "Search GraphQL schema". MCP clients show it in place of the tool name, and app directories that require a title on every tool accept these tools. The title is set in both the tool's `title` and `annotations.title`, so older clients show it too.
+
+#### Shorten the errors that the `execute` and `validate` tools return for an invalid operation
+
+The `execute` and `validate` tools now list at most 10 errors for an operation
+that doesn't parse or doesn't match the schema, followed by a count of the
+remaining errors. Each error is one line with its line and column and at most
+200 characters of its message. The errors no longer include labels, notes, or
+an excerpt of the operation.
+
+#### Limit the size of operations sent to the `execute` and `validate` tools
+
+The `execute` and `validate` tools now reject an operation that has more than
+100,000 tokens. Whitespace, commas, and comments count as tokens. Operations
+that the server loads from its own configuration aren't limited.
+
+#### Limit the depth of the `introspect` tool
+
+The `introspect` tool now returns an error when `depth` is more than 100.
+Results for depths from 1 to 100 haven't changed, and a large depth on a schema
+with types that refer to each other now returns quickly.
+
+#### A depth of 0 in the `introspect` tool now means the maximum depth
+
+A `depth` of 0 in the `introspect` tool is now the same as a depth of 100, the
+most the tool accepts. It used to mean no limit. The result only changes on a
+schema where a type is 100 or more references away from the requested type:
+those types are no longer returned.
+
+#### Limit the depth and the number of fragments in an operation
+
+The server now rejects an operation when it loads it if the operation does any
+of these:
+
+- It nests fields and fragments more than 200 levels deep.
+- It makes the server follow fragments more than 10,000 times.
+- It contains fragments that form a cycle on a path the server follows.
+
+A fragment spread or an inline fragment with a type condition counts each time
+the server reaches it. A fragment that is spread in two places counts twice, and
+it counts again for every place the fragment around it is spread. Fields don't
+count, unless the operation selects a field with its own selections directly on
+a union type, which GraphQL doesn't allow. Those selections count once for each
+member of the union.
+
+When output schemas are enabled, the server follows the operation's fragments a
+second time to build the output schema. That pass has its own depth limit and
+its own limit of 10,000, and it also counts inline fragments that have no type
+condition.
+
+The input schema of a tool could repeat the description of a variable, joined
+with `#`, when the variable was used as an argument inside a fragment that was
+spread under a nested field or inside a fragment on a member of a union. The
+description is no longer repeated for those reasons.
+
+#### Apply `@private` to every spread of a reused fragment
+
+When an operation spread the same fragment in more than one place, `@private`
+fields inside it were hidden from the model only at the first spread. They are
+now hidden everywhere the fragment is spread.
+
+Operations that use `@private` are now rejected when they nest fields and
+fragments more than 200 levels deep, expand to more than 100,000 selections, or
+contain fragments that form a cycle.
+
 ## 2.3.1 (2026-12-01)
 
 ### Fixes
