@@ -5,7 +5,7 @@
 //! metadata. An active response then passes the same audience, issuer, and
 //! expiry rules as a JWT. Active results are cached by a SHA-256 hash of the
 //! token, never the token itself, and concurrent lookups for one token share a
-//! single call.
+//! single call. At most `MAX_INFLIGHT` calls run at once.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -38,6 +38,11 @@ const CACHE_CAPACITY: usize = 10_000;
 
 /// Clock skew allowed when checking `exp`, matching the JWT path's default.
 const EXP_LEEWAY_SECS: u64 = 60;
+
+/// The most introspection calls that run at once. Any client can start one per
+/// made-up token, and the rate limiter only charges it once the 401 is sent, so
+/// this is what bounds a burst of them.
+const MAX_INFLIGHT: usize = 100;
 
 /// How long a failed endpoint discovery stands before the next attempt. Until
 /// then every token is rejected without another round of discovery requests.
@@ -83,6 +88,11 @@ struct Introspected {
 }
 
 type InflightIntrospection = Shared<BoxFuture<'static, Option<Introspected>>>;
+
+/// `MAX_INFLIGHT` calls were running, so the token was not looked up and
+/// nothing is known about it.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Overloaded;
 
 /// Result of [`Introspector::join_or_start`].
 enum Lookup {
@@ -158,6 +168,7 @@ struct Grant {
 struct Reporter {
     rejected: LogThrottle,
     request_failed: LogThrottle,
+    overloaded: LogThrottle,
 }
 
 /// Validates opaque tokens against one authorization server's introspection
@@ -202,21 +213,22 @@ impl Introspector {
         }
     }
 
-    /// Validates `token`, from the cache when a fresh result exists.
+    /// Validates `token`, from the cache when a fresh result exists. `Ok(None)`
+    /// means the token was looked up and is not valid.
     pub(super) async fn validate(
         self: &Arc<Self>,
         token: Authorization<Bearer>,
-    ) -> Option<ValidToken> {
+    ) -> Result<Option<ValidToken>, Overloaded> {
         let key: TokenKey = Sha256::digest(token.token().as_bytes()).into();
 
         let introspected = match self.cached(&key) {
             Some(hit) => Some(hit),
-            None => match self.join_or_start(key, token.token()) {
+            None => match self.join_or_start(key, token.token())? {
                 Lookup::Cached(hit) => Some(hit),
                 Lookup::Pending(fetch) => fetch.await,
             },
         };
-        introspected.map(|hit| hit.into_valid_token(token))
+        Ok(introspected.map(|hit| hit.into_valid_token(token)))
     }
 
     fn cached(&self, key: &TokenKey) -> Option<Introspected> {
@@ -228,16 +240,28 @@ impl Introspector {
             .cloned()
     }
 
-    /// Joins the call in flight for `key`, or starts one.
-    fn join_or_start(self: &Arc<Self>, key: TokenKey, token: &str) -> Lookup {
+    /// Joins the call in flight for `key`, or starts one unless `MAX_INFLIGHT`
+    /// are already running.
+    fn join_or_start(self: &Arc<Self>, key: TokenKey, token: &str) -> Result<Lookup, Overloaded> {
         // Lock order: inflight, then cache. The call below writes the cache
         // and releases it before taking inflight.
         let mut inflight = self.inflight.lock();
         if let Some(existing) = inflight.get(&key) {
-            return Lookup::Pending(existing.clone());
+            return Ok(Lookup::Pending(existing.clone()));
         }
         if let Some(hit) = self.cached(&key) {
-            return Lookup::Cached(hit);
+            return Ok(Lookup::Cached(hit));
+        }
+        if inflight.len() >= MAX_INFLIGHT {
+            drop(inflight);
+            if let Some(suppressed) = self.reporter.overloaded.record(Instant::now()) {
+                tracing::warn!(
+                    limit = MAX_INFLIGHT,
+                    suppressed,
+                    "Too many introspection calls in flight; refusing to look up more tokens"
+                );
+            }
+            return Err(Overloaded);
         }
 
         let this = Arc::clone(self);
@@ -256,7 +280,7 @@ impl Introspector {
         // Slots are keyed by a client-chosen token, so a call must finish and
         // free its slot even when every caller disconnects.
         tokio::spawn(fetch.clone());
-        Lookup::Pending(fetch)
+        Ok(Lookup::Pending(fetch))
     }
 
     fn store(&self, key: TokenKey, entry: Introspected) {
@@ -546,6 +570,14 @@ mod tests {
         Authorization::bearer(token).expect("valid bearer token")
     }
 
+    /// Looks `token` up where the in-flight limit is not what is being tested.
+    async fn lookup(introspector: &Arc<Introspector>, token: &str) -> Option<ValidToken> {
+        introspector
+            .validate(bearer(token))
+            .await
+            .expect("under the in-flight limit")
+    }
+
     fn active() -> IntrospectionResponse {
         IntrospectionResponse {
             active: true,
@@ -763,10 +795,11 @@ mod tests {
             .create_async()
             .await;
 
-        server
-            .introspector(ClientAuthMethod::ClientSecretBasic)
-            .validate(bearer("opaque"))
-            .await;
+        lookup(
+            &server.introspector(ClientAuthMethod::ClientSecretBasic),
+            "opaque",
+        )
+        .await;
 
         mock.assert_async().await;
     }
@@ -780,10 +813,7 @@ mod tests {
             .create_async()
             .await;
 
-        let valid = server
-            .introspector(ClientAuthMethod::default())
-            .validate(bearer("opaque"))
-            .await;
+        let valid = lookup(&server.introspector(ClientAuthMethod::default()), "opaque").await;
 
         assert_eq!(
             valid,
@@ -814,10 +844,11 @@ mod tests {
             .create_async()
             .await;
 
-        let valid = server
-            .introspector(ClientAuthMethod::ClientSecretPost)
-            .validate(bearer("opaque"))
-            .await;
+        let valid = lookup(
+            &server.introspector(ClientAuthMethod::ClientSecretPost),
+            "opaque",
+        )
+        .await;
 
         mock.assert_async().await;
         assert!(valid.is_some());
@@ -834,8 +865,8 @@ mod tests {
             .await;
         let introspector = server.introspector(ClientAuthMethod::default());
 
-        assert!(introspector.validate(bearer("opaque")).await.is_some());
-        assert!(introspector.validate(bearer("opaque")).await.is_some());
+        assert!(lookup(&introspector, "opaque").await.is_some());
+        assert!(lookup(&introspector, "opaque").await.is_some());
 
         mock.assert_async().await;
     }
@@ -852,8 +883,8 @@ mod tests {
             .await;
         let introspector = server.introspector(ClientAuthMethod::default());
 
-        assert!(introspector.validate(bearer("opaque")).await.is_some());
-        assert!(introspector.validate(bearer("opaque")).await.is_some());
+        assert!(lookup(&introspector, "opaque").await.is_some());
+        assert!(lookup(&introspector, "opaque").await.is_some());
 
         mock.assert_async().await;
     }
@@ -875,8 +906,8 @@ mod tests {
             .await;
         let introspector = server.introspector(ClientAuthMethod::default());
 
-        assert!(introspector.validate(bearer("first")).await.is_some());
-        assert!(introspector.validate(bearer("second")).await.is_none());
+        assert!(lookup(&introspector, "first").await.is_some());
+        assert!(lookup(&introspector, "second").await.is_none());
 
         first.assert_async().await;
         second.assert_async().await;
@@ -893,8 +924,8 @@ mod tests {
             .await;
         let introspector = server.introspector(ClientAuthMethod::default());
 
-        assert!(introspector.validate(bearer("opaque")).await.is_none());
-        assert!(introspector.validate(bearer("opaque")).await.is_none());
+        assert!(lookup(&introspector, "opaque").await.is_none());
+        assert!(lookup(&introspector, "opaque").await.is_none());
 
         mock.assert_async().await;
     }
@@ -911,8 +942,7 @@ mod tests {
         let introspector = server.introspector(ClientAuthMethod::default());
 
         let results =
-            futures::future::join_all((0..10).map(|_| introspector.validate(bearer("opaque"))))
-                .await;
+            futures::future::join_all((0..10).map(|_| lookup(&introspector, "opaque"))).await;
 
         mock.assert_async().await;
         assert!(results.iter().all(Option::is_some));
@@ -930,7 +960,7 @@ mod tests {
         let introspector = server.introspector(ClientAuthMethod::default());
 
         // Poll once so the call starts, then drop it as a client disconnect would.
-        let mut lookup = Box::pin(introspector.validate(bearer("opaque")));
+        let mut lookup = Box::pin(lookup(&introspector, "opaque"));
         assert!(futures::poll!(lookup.as_mut()).is_pending());
         drop(lookup);
 
@@ -956,10 +986,7 @@ mod tests {
             .create_async()
             .await;
 
-        let valid = server
-            .introspector(ClientAuthMethod::default())
-            .validate(bearer("opaque"))
-            .await;
+        let valid = lookup(&server.introspector(ClientAuthMethod::default()), "opaque").await;
 
         mock.assert_async().await;
         assert!(valid.is_none());
@@ -972,10 +999,7 @@ mod tests {
         })
         .await;
 
-        let valid = server
-            .introspector(ClientAuthMethod::default())
-            .validate(bearer("opaque"))
-            .await;
+        let valid = lookup(&server.introspector(ClientAuthMethod::default()), "opaque").await;
 
         assert!(valid.is_none());
     }
@@ -993,10 +1017,7 @@ mod tests {
             .create_async()
             .await;
 
-        let valid = server
-            .introspector(ClientAuthMethod::default())
-            .validate(bearer("opaque"))
-            .await;
+        let valid = lookup(&server.introspector(ClientAuthMethod::default()), "opaque").await;
 
         mock.assert_async().await;
         assert!(valid.is_none());
@@ -1020,10 +1041,7 @@ mod tests {
             .create_async()
             .await;
 
-        let valid = server
-            .introspector(ClientAuthMethod::default())
-            .validate(bearer("opaque"))
-            .await;
+        let valid = lookup(&server.introspector(ClientAuthMethod::default()), "opaque").await;
 
         assert!(valid.is_some());
     }
@@ -1033,8 +1051,8 @@ mod tests {
         let server = MockServer::with_metadata(|url| format!(r#"{{"issuer":"{url}"}}"#)).await;
         let introspector = server.introspector(ClientAuthMethod::default());
 
-        introspector.validate(bearer("first")).await;
-        introspector.validate(bearer("second")).await;
+        lookup(&introspector, "first").await;
+        lookup(&introspector, "second").await;
 
         // Mockito expects exactly one call unless told otherwise.
         server.metadata.assert_async().await;
@@ -1052,7 +1070,7 @@ mod tests {
         *introspector.discovery_failed_at.lock() =
             Instant::now().checked_sub(DISCOVERY_RETRY_INTERVAL);
 
-        let valid = introspector.validate(bearer("opaque")).await;
+        let valid = lookup(&introspector, "opaque").await;
 
         assert!(valid.is_some());
     }
@@ -1071,6 +1089,53 @@ mod tests {
                 },
             );
         }
+    }
+
+    impl Introspector {
+        /// Occupies every in-flight slot with a call that never finishes.
+        pub(in crate::auth) fn saturate(&self) {
+            let mut inflight = self.inflight.lock();
+            for i in 0..MAX_INFLIGHT {
+                let mut key = [0u8; 32];
+                key[..8].copy_from_slice(&(i as u64).to_be_bytes());
+                inflight.insert(key, futures::future::pending().boxed().shared());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn new_token_is_refused_at_the_inflight_limit() {
+        let introspector = introspector(ISSUER, "", ClientAuthMethod::default());
+        introspector.saturate();
+
+        let result = introspector.validate(bearer("opaque")).await;
+
+        assert_eq!(result, Err(Overloaded));
+    }
+
+    #[tokio::test]
+    async fn cached_token_is_accepted_at_the_inflight_limit() {
+        let introspector = introspector(ISSUER, "", ClientAuthMethod::default());
+        introspector.store(Sha256::digest(b"opaque").into(), fresh_entry());
+        introspector.saturate();
+
+        let result = introspector.validate(bearer("opaque")).await;
+
+        assert!(matches!(result, Ok(Some(_))));
+    }
+
+    #[tokio::test]
+    async fn token_with_a_call_in_flight_joins_it_at_the_inflight_limit() {
+        let introspector = introspector(ISSUER, "", ClientAuthMethod::default());
+        introspector.saturate();
+        introspector.inflight.lock().insert(
+            Sha256::digest(b"opaque").into(),
+            async { None }.boxed().shared(),
+        );
+
+        let result = introspector.validate(bearer("opaque")).await;
+
+        assert_eq!(result, Ok(None));
     }
 
     fn fresh_entry() -> Introspected {

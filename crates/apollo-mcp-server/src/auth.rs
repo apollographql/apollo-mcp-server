@@ -43,7 +43,7 @@ mod valid_token;
 mod www_authenticate;
 
 pub use introspection::IntrospectionConfig;
-use introspection::Introspector;
+use introspection::{Introspector, Overloaded};
 use protected_resource::ProtectedResource;
 pub use rate_limit::RateLimitConfig;
 pub(crate) use valid_token::{Principal, ValidToken};
@@ -127,6 +127,13 @@ impl TlsConfig {
         &self,
         default_headers: HeaderMap,
     ) -> Result<reqwest::Client, TlsConfigError> {
+        Ok(self.client_builder(default_headers)?.build()?)
+    }
+
+    fn client_builder(
+        &self,
+        default_headers: HeaderMap,
+    ) -> Result<reqwest::ClientBuilder, TlsConfigError> {
         let mut builder = reqwest::Client::builder().default_headers(default_headers);
 
         // Add custom CA certificate if provided
@@ -153,7 +160,7 @@ impl TlsConfig {
             builder = builder.danger_accept_invalid_certs(true);
         }
 
-        Ok(builder.build()?)
+        Ok(builder)
     }
 }
 
@@ -551,6 +558,18 @@ impl Config {
         Ok(resolved)
     }
 
+    /// Builds the client for discovery, JWKS, and introspection requests.
+    fn build_client(&self) -> Result<reqwest::Client, TlsConfigError> {
+        let mut builder = self.tls.client_builder(self.discovery_headers.clone())?;
+        if self.introspection.is_some() {
+            // An introspection request carries the token and the client
+            // secret. Following a 307 or 308 would resend both to wherever it
+            // points.
+            builder = builder.redirect(reqwest::redirect::Policy::none());
+        }
+        Ok(builder.build()?)
+    }
+
     /// Builds the introspector when `introspection` is configured.
     fn build_introspector(
         &self,
@@ -680,7 +699,7 @@ impl Config {
         }
 
         // Build HTTP client with TLS configuration and discovery headers
-        let client = self.tls.build_client(self.discovery_headers.clone())?;
+        let client = self.build_client()?;
         let introspector = self.build_introspector(&client, &auth_servers)?;
         let resource_metadata_url = build_resource_metadata_url(&self.resource);
         let metadata_route_path = resource_metadata_url.path().to_string();
@@ -1051,7 +1070,17 @@ async fn oauth_validate(
     })?;
 
     let valid_token = match &auth_state.introspector {
-        Some(introspector) => introspector.validate(token.0).await,
+        Some(introspector) => match introspector.validate(token.0).await {
+            Ok(valid_token) => valid_token,
+            // Nothing is known about the token. A 401 would tell a client that
+            // holds a valid one to authorize again.
+            Err(Overloaded) => {
+                let status = StatusCode::SERVICE_UNAVAILABLE;
+                tracing::Span::current().record("reason", "introspection_overloaded");
+                tracing::Span::current().record("status_code", status.as_u16());
+                return Ok((status, [(http::header::RETRY_AFTER, "1")]).into_response());
+            }
+        },
         None => {
             let validator = TokenValidator {
                 audiences: &auth_config.audiences,
@@ -1206,7 +1235,7 @@ pub(crate) mod tests {
         let skip_token_validation = config
             .resolve_skip_token_validation()
             .expect("valid test skip lists");
-        let client = reqwest::Client::new();
+        let client = config.build_client().expect("valid test TLS config");
         let introspector = config
             .build_introspector(&client, &auth_servers)
             .expect("valid test introspection config");
@@ -3911,6 +3940,15 @@ emyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=
         }
 
         async fn call(config: Config) -> (StatusCode, String) {
+            let res = respond(test_auth_state(config)).await;
+            let status = res.status();
+            let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            (status, String::from_utf8(body.to_vec()).unwrap())
+        }
+
+        async fn respond(auth_state: AuthState) -> Response {
             let app = Router::new()
                 .route(
                     "/test",
@@ -3920,18 +3958,25 @@ emyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=
                         },
                     ),
                 )
-                .layer(from_fn_with_state(test_auth_state(config), oauth_validate));
+                .layer(from_fn_with_state(auth_state, oauth_validate));
             let req = Request::builder()
                 .uri("/test")
                 .header(AUTHORIZATION, "Bearer opaque-token")
                 .body(Body::empty())
                 .unwrap();
-            let res = app.oneshot(req).await.unwrap();
-            let status = res.status();
-            let body = axum::body::to_bytes(res.into_body(), usize::MAX)
-                .await
-                .unwrap();
-            (status, String::from_utf8(body.to_vec()).unwrap())
+            app.oneshot(req).await.unwrap()
+        }
+
+        /// State whose introspector is already running as many calls as it
+        /// allows.
+        fn saturated_state() -> AuthState {
+            let auth_state = test_auth_state(introspection_config("https://idp.example.com"));
+            auth_state
+                .introspector
+                .as_ref()
+                .expect("introspection configured")
+                .saturate();
+            auth_state
         }
 
         #[tokio::test]
@@ -3954,6 +3999,49 @@ emyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=
             let (status, _) = call(introspection_config(&server.url())).await;
 
             assert_eq!(status, StatusCode::UNAUTHORIZED);
+        }
+
+        #[tokio::test]
+        async fn redirect_from_the_introspection_endpoint_is_not_followed() {
+            let mut server = mockito::Server::new_async().await;
+            let url = server.url();
+            let _metadata = server
+                .mock("GET", "/.well-known/oauth-authorization-server")
+                .with_body(format!(
+                    r#"{{"issuer":"{url}","introspection_endpoint":"{url}/introspect"}}"#
+                ))
+                .create_async()
+                .await;
+            let _redirect = server
+                .mock("POST", "/introspect")
+                .with_status(307)
+                .with_header("location", &format!("{url}/elsewhere"))
+                .create_async()
+                .await;
+            // Following the redirect would get the token accepted.
+            let _elsewhere = server
+                .mock("POST", "/elsewhere")
+                .with_body(r#"{"active":true,"sub":"user-1","aud":"test-audience","scope":"read"}"#)
+                .create_async()
+                .await;
+
+            let (status, _) = call(introspection_config(&url)).await;
+
+            assert_eq!(status, StatusCode::UNAUTHORIZED);
+        }
+
+        #[tokio::test]
+        async fn token_gets_503_when_introspection_is_overloaded() {
+            let res = respond(saturated_state()).await;
+
+            assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
+        }
+
+        #[tokio::test]
+        async fn overloaded_response_says_when_to_retry() {
+            let res = respond(saturated_state()).await;
+
+            assert_eq!(res.headers().get(http::header::RETRY_AFTER).unwrap(), "1");
         }
 
         #[tokio::test]
