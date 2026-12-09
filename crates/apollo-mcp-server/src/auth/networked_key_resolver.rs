@@ -328,6 +328,29 @@ pub(super) fn issuer_matches(server: &Url, advertised_issuer: &str) -> bool {
     expected == advertised
 }
 
+/// Why a JSON request to the authorization server failed.
+#[derive(Debug, thiserror::Error)]
+pub(super) enum FetchError {
+    #[error(transparent)]
+    Request(#[from] reqwest::Error),
+    #[error("unexpected status {0}")]
+    Status(reqwest::StatusCode),
+}
+
+/// Sends `request` and reads the JSON body of a 2xx response. A 3xx is an
+/// error too: a client that doesn't follow redirects receives it as the final
+/// response, and its body is not the answer.
+pub(super) async fn fetch_json<T: DeserializeOwned>(
+    request: reqwest::RequestBuilder,
+) -> Result<T, FetchError> {
+    let response = request.send().await?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(FetchError::Status(status));
+    }
+    Ok(response.json().await?)
+}
+
 /// Fetches the discovery document, trying each well-known URL in priority order,
 /// and reads the fields `T` declares.
 pub(super) async fn discover_metadata<T: DeserializeOwned>(
@@ -342,15 +365,7 @@ pub(super) async fn discover_metadata<T: DeserializeOwned>(
     };
 
     for url in &urls {
-        let fetch = async {
-            client
-                .get(url.as_str())
-                .send()
-                .await?
-                .error_for_status()?
-                .json::<T>()
-                .await
-        };
+        let fetch = fetch_json::<T>(client.get(url.as_str()));
 
         match tokio::time::timeout(timeout, fetch).await {
             Ok(Ok(metadata)) => {
@@ -470,6 +485,30 @@ mod tests {
     use super::KeyResolver;
     use super::*;
     use rstest::rstest;
+
+    #[rstest]
+    #[case::redirect(307)]
+    #[case::not_found(404)]
+    #[case::server_error(500)]
+    #[tokio::test]
+    async fn fetch_json_rejects_a_body_sent_with_a_non_success_status(#[case] status: usize) {
+        let mut server = mockito::Server::new_async().await;
+        let _mock = server
+            .mock("GET", "/document")
+            .with_status(status)
+            .with_body(r#"{"issuer":"https://idp.example.com"}"#)
+            .create_async()
+            .await;
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .expect("valid client");
+
+        let result =
+            fetch_json::<serde_json::Value>(client.get(format!("{}/document", server.url()))).await;
+
+        assert!(matches!(result, Err(FetchError::Status(_))));
+    }
 
     #[rstest]
     // No path - returns 2 URLs (no legacy path-appending)

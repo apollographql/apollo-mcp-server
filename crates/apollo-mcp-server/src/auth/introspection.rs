@@ -25,7 +25,7 @@ use url::Url;
 use url::form_urlencoded;
 
 use super::log_throttle::LogThrottle;
-use super::networked_key_resolver::{discover_metadata, issuer_matches};
+use super::networked_key_resolver::{discover_metadata, fetch_json, issuer_matches};
 use super::valid_token::{Principal, ValidToken, deserialize_audience};
 
 /// The longest an active introspection result is reused. A token revoked at
@@ -400,14 +400,7 @@ impl Introspector {
             );
         }
 
-        let send = async {
-            request
-                .send()
-                .await?
-                .error_for_status()?
-                .json::<IntrospectionResponse>()
-                .await
-        };
+        let send = fetch_json::<IntrospectionResponse>(request);
         let error = match tokio::time::timeout(self.timeout, send).await {
             Ok(Ok(response)) => return Some(response),
             Ok(Err(error)) => error.to_string(),

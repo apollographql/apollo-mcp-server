@@ -4012,16 +4012,19 @@ emyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=
                 ))
                 .create_async()
                 .await;
+            // Following the redirect, or reading the redirect's own body as
+            // the answer, would get the token accepted.
+            let active = r#"{"active":true,"sub":"user-1","aud":"test-audience","scope":"read"}"#;
             let _redirect = server
                 .mock("POST", "/introspect")
                 .with_status(307)
                 .with_header("location", &format!("{url}/elsewhere"))
+                .with_body(active)
                 .create_async()
                 .await;
-            // Following the redirect would get the token accepted.
             let _elsewhere = server
                 .mock("POST", "/elsewhere")
-                .with_body(r#"{"active":true,"sub":"user-1","aud":"test-audience","scope":"read"}"#)
+                .with_body(active)
                 .create_async()
                 .await;
 
