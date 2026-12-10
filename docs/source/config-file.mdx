@@ -347,7 +347,7 @@ The server holds tasks in memory. They don't survive a restart, and changing the
 
 With [`auth`](#auth) enabled, only the token identity that created a task (its subject, scoped to the authorization server that verified it) can read, update, or cancel it, and calls admitted without a token through `skip_token_validation` always respond synchronously. Without `auth`, task IDs act as bearer tokens: any client that knows a task ID can read or cancel that task.
 
-After you enable Tasks, the server suppresses `rmcp` debug and trace logs until the process exits, because they include full protocol payloads, task IDs among them.
+After you enable Tasks, the server suppresses `rmcp` trace logs until the process exits, because they include full protocol payloads, task IDs among them.
 
 </Note>
 

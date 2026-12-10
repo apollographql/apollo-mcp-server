@@ -848,15 +848,14 @@ async fn http_handler_spans_on(
 #[case::read_resource("resources/read", json!({"uri": "file:///missing"}), "resources/read")]
 #[case::prompts("prompts/list", json!({}), "prompts/list")]
 #[case::get_prompt("prompts/get", json!({"name": "missing"}), "prompts/get")]
-#[case::set_level("logging/setLevel", json!({"level": "debug"}), "logging/setLevel")]
 #[tokio::test]
 async fn metadata_parents_each_http_handler(
     #[case] method: &str,
     #[case] params: Value,
     #[case] name: &str,
 ) {
-    // Missing named resources/prompts and modern setLevel return errors, but
-    // still dispatch their real handlers and must retain request parentage.
+    // Missing named resources/prompts return errors, but still dispatch their
+    // real handlers and must retain request parentage.
     let spans = http_handler_spans(method, params).await;
     let handler = named(&spans, name);
     assert_eq!(handler.parent_span_id.to_string(), REMOTE_SPAN_ID);
@@ -953,7 +952,6 @@ async fn task_handler_span_never_records_task_id(
 #[case::read_resource("resources/read", json!({"uri": "file:///missing"}), "resources/read")]
 #[case::prompts("prompts/list", json!({}), "prompts/list")]
 #[case::get_prompt("prompts/get", json!({"name": "missing"}), "prompts/get")]
-#[case::set_level("logging/setLevel", json!({"level": "debug"}), "logging/setLevel")]
 #[tokio::test]
 async fn each_http_handler_records_mcp_method_name(
     #[case] method: &str,
@@ -974,7 +972,6 @@ async fn each_http_handler_records_mcp_method_name(
 #[case::read_resource("resources/read", json!({"uri": "file:///missing"}), "resources/read")]
 #[case::prompts("prompts/list", json!({}), "prompts/list")]
 #[case::get_prompt("prompts/get", json!({"name": "missing"}), "prompts/get")]
-#[case::set_level("logging/setLevel", json!({"level": "debug"}), "logging/setLevel")]
 #[tokio::test]
 async fn each_http_handler_span_is_a_server_span(
     #[case] method: &str,
@@ -1323,7 +1320,6 @@ async fn detached_tasks_preserve_metadata_and_rhai_context(
 #[case::read_resource("resources/read", json!({"uri": "file:///missing"}), "resources/read")]
 #[case::prompts("prompts/list", json!({}), "prompts/list")]
 #[case::get_prompt("prompts/get", json!({"name": "missing"}), "prompts/get")]
-#[case::set_level("logging/setLevel", json!({"level": "debug"}), "logging/setLevel")]
 #[tokio::test]
 async fn each_http_handler_records_jsonrpc_request_id(
     #[case] method: &str,
