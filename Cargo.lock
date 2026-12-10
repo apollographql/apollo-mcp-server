@@ -233,7 +233,6 @@ dependencies = [
  "assert_fs",
  "axum",
  "axum-extra",
- "axum-otel-metrics",
  "axum-tracing-opentelemetry",
  "base64 0.23.0",
  "bon",
@@ -516,20 +515,6 @@ dependencies = [
  "tower-layer",
  "tower-service",
  "tracing",
-]
-
-[[package]]
-name = "axum-otel-metrics"
-version = "0.14.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d0d74d40b1ff9bd3e8f782aa6798d22ff6a7d1b53049e0e239f5332dab2dd83d"
-dependencies = [
- "axum",
- "http-body",
- "opentelemetry",
- "opentelemetry-semantic-conventions",
- "pin-project-lite",
- "tower",
 ]
 
 [[package]]

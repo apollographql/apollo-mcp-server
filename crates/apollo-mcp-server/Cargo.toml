@@ -23,7 +23,6 @@ apollo-mcp-rhai.workspace = true
 apollo-schema-index.workspace = true
 axum = "0.8.9"
 axum-extra = { version = "0.12.6", features = ["typed-header"] }
-axum-otel-metrics = "0.14.1"
 axum-tracing-opentelemetry = "0.39.1"
 bon = "3.10.3"
 clap = { version = "4.6.10", features = ["derive", "env"] }
