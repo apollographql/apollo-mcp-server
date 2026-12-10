@@ -450,9 +450,9 @@ If the introspection request fails or times out (`discovery_timeout`), the token
 
 **Caching:** An active result is cached for 60 seconds, or until `exp` if that comes sooner. A token revoked at the authorization server can keep working for up to 60 seconds. Cache entries are keyed by a SHA-256 hash of the token and never contain the raw token. Concurrent requests with the same token share one introspection call. Inactive results aren't cached; the [authentication rate limit](#limit-authentication-rates) bounds how often a client can retry the same token.
 
-**Limits:** Every token that isn't cached costs one introspection call to your authorization server, including a made-up one. Apollo MCP Server runs at most 100 introspection calls at once. While it's at that limit, a request with a token that isn't cached gets `503 Service Unavailable` with `Retry-After: 1`. Requests with a cached token aren't affected.
+**Limits:** Every token that isn't cached costs one introspection call to your authorization server, including a made-up one. Apollo MCP Server runs at most 100 introspection calls at once. While it's at that limit, a request that needs a new call gets `503 Service Unavailable` with `Retry-After: 1`. Requests with a cached token aren't affected, and neither are requests that share a call already in progress.
 
-A client that sends a different made-up token on each request isn't rate limited by default. To limit such a client, set `rate_limit.per_client: true`. That limit counts a request only once it's answered with `401`, so it slows a client down over time, and the limit of 100 calls is what bounds a sudden burst.
+We recommend setting `rate_limit.per_client: true` when you use `introspection`. By default, a client that sends a different made-up token on each request isn't rate limited. Such a client can keep all 100 calls busy, and other clients then get `503` whenever their token isn't cached. The per-client limit counts a request only once it's answered with `401`, so it slows that client down over time, and the limit of 100 calls is what bounds a sudden burst. Behind a reverse proxy, list the proxy in `transport.trusted_proxies` first. Otherwise every client shares one limit. See [limit authentication rates](#limit-authentication-rates).
 
 ## Skipping token validation
 
