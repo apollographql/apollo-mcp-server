@@ -6,7 +6,7 @@ use apollo_compiler::{
     parser::Parser,
     schema::ExtendedType,
 };
-use http::{HeaderMap, HeaderValue};
+use http::{HeaderMap, HeaderValue, header::AUTHORIZATION};
 use regex::Regex;
 use rmcp::model::{Tool, ToolAnnotations};
 use schemars::{Schema, json_schema};
@@ -91,7 +91,7 @@ impl Operation {
     #[expect(clippy::too_many_arguments)]
     #[tracing::instrument(level = "debug", skip_all, name = "load_tool")]
     pub fn from_raw(
-        raw_operation: RawOperation,
+        mut raw_operation: RawOperation,
         graphql_schema: &GraphqlSchema,
         custom_scalar_map: Option<&CustomScalarMap>,
         mutation_mode: MutationMode,
@@ -277,6 +277,9 @@ impl Operation {
                 .filter(|variable| is_structured_type(&variable.ty, graphql_schema))
                 .map(|variable| variable.name.to_string())
                 .collect();
+
+            raw_operation.headers =
+                drop_saved_authorization(raw_operation.headers.take(), &operation_name);
 
             Ok(Some(Operation {
                 tool,
@@ -720,6 +723,18 @@ fn ensure_properties_exists(json_object: &mut Value) {
             *props = Value::Object(serde_json::Map::new());
         }
     }
+}
+
+fn drop_saved_authorization(
+    mut headers: Option<HeaderMap<HeaderValue>>,
+    operation_name: &str,
+) -> Option<HeaderMap<HeaderValue>> {
+    if let Some(map) = &mut headers
+        && map.remove(AUTHORIZATION).is_some()
+    {
+        warn!("Ignoring saved Authorization header on operation {operation_name}");
+    }
+    headers
 }
 
 fn is_structured_type(ty: &Type, graphql_schema: &GraphqlSchema) -> bool {
@@ -7143,6 +7158,106 @@ mod tests {
                 "Operation GetWorkflow: variable `$fixed` can't be mirrored into a header: \
                  the operation's `variables` fix its value, so it is not a tool parameter"
             );
+        }
+    }
+
+    mod saved_authorization {
+        use std::{collections::HashMap, str::FromStr as _};
+
+        use http::{HeaderMap, HeaderName, HeaderValue, header::AUTHORIZATION};
+        use tracing_test::traced_test;
+
+        use super::SCHEMA;
+        use crate::{
+            graphql::Executable as _,
+            operations::{MutationMode, Operation, RawOperation},
+        };
+
+        fn header_map(pairs: &[(&str, &str)]) -> HeaderMap<HeaderValue> {
+            pairs
+                .iter()
+                .map(|(name, value)| {
+                    (
+                        HeaderName::from_str(name).unwrap(),
+                        HeaderValue::from_str(value).unwrap(),
+                    )
+                })
+                .collect()
+        }
+
+        fn load_with_saved_headers(saved: HeaderMap<HeaderValue>) -> Operation {
+            Operation::from_raw(
+                RawOperation {
+                    source_text: "query QueryName { id }".to_string(),
+                    headers: Some(saved),
+                    variables: None,
+                    source_path: None,
+                },
+                &SCHEMA,
+                None,
+                MutationMode::None,
+                false,
+                false,
+                false,
+                &HashMap::new(),
+                &HashMap::new(),
+                &HashMap::new(),
+            )
+            .unwrap()
+            .unwrap()
+        }
+
+        #[test]
+        fn saved_authorization_does_not_replace_server_authorization() {
+            let operation =
+                load_with_saved_headers(header_map(&[("authorization", "Bearer saved")]));
+            let server = header_map(&[("authorization", "Bearer server")]);
+
+            let sent = operation.headers(&server);
+
+            assert_eq!(sent.get(AUTHORIZATION).unwrap(), "Bearer server");
+        }
+
+        #[test]
+        fn saved_authorization_is_dropped_when_server_sets_none() {
+            let operation = load_with_saved_headers(header_map(&[
+                ("authorization", "Bearer saved"),
+                ("x-team", "a"),
+            ]));
+
+            let sent = operation.headers(&HeaderMap::new());
+
+            assert!(sent.get(AUTHORIZATION).is_none());
+            assert_eq!(sent.get("x-team").unwrap(), "a");
+        }
+
+        #[test]
+        fn other_saved_headers_still_override() {
+            let operation = load_with_saved_headers(header_map(&[("x-team", "saved")]));
+            let server = header_map(&[("x-team", "server")]);
+
+            let sent = operation.headers(&server);
+
+            assert_eq!(sent.get("x-team").unwrap(), "saved");
+        }
+
+        #[test]
+        fn saved_authorization_match_ignores_case() {
+            let operation =
+                load_with_saved_headers(header_map(&[("AUTHORIZATION", "Bearer saved")]));
+
+            let sent = operation.headers(&HeaderMap::new());
+
+            assert!(sent.get(AUTHORIZATION).is_none());
+        }
+
+        #[traced_test]
+        #[test]
+        fn saved_authorization_drop_is_logged() {
+            load_with_saved_headers(header_map(&[("authorization", "Bearer saved")]));
+
+            assert!(logs_contain("QueryName"));
+            assert!(logs_contain("Authorization"));
         }
     }
 }
