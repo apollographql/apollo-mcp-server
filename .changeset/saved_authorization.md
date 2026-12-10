@@ -1,5 +1,5 @@
 ---
-default: patch
+default: minor
 ---
 
 # Ignore `Authorization` headers saved with an operation
