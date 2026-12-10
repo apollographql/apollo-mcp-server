@@ -55,6 +55,8 @@ regex = "1.13.2"
 reqwest-middleware = "0.5.2"
 reqwest-tracing = { version = "0.7.1", features = ["opentelemetry_0_32"] }
 reqwest.workspace = true
+secrecy.workspace = true
+sha2 = "0.10.9"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rmcp.workspace = true
 schemars = { version = "1.2.3", features = ["url2"] }
@@ -89,7 +91,6 @@ mockito = "1.7.2"
 opentelemetry_sdk = { version = "0.32.1", features = ["testing"] }
 proptest = "1"
 rstest.workspace = true
-secrecy.workspace = true
 yaml_serde = "0.10.7"
 sse-stream = "0.3.0"
 tokio = { workspace = true, features = ["test-util"] }

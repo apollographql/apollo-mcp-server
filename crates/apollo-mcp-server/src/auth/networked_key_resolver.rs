@@ -8,6 +8,7 @@ use futures::future::{BoxFuture, Shared};
 use jsonwebtoken::jwk::KeyAlgorithm;
 use jwks::{Jwk, Jwks, JwksError};
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use tracing::{debug, error, info, trace, warn};
 use url::Url;
 
@@ -165,7 +166,7 @@ impl<'a> NetworkedKeyResolver<'a> {
     ) -> InflightFetch {
         async move {
             let entry = async {
-                let metadata = discover_metadata(&client, &server, discovery_timeout).await?;
+                let metadata = discover_metadata::<DiscoveryMetadata>(&client, &server, discovery_timeout).await?;
                 if !issuer_matches(&server, &metadata.issuer) {
                     warn!(
                         server = %server,
@@ -313,7 +314,7 @@ struct DiscoveryMetadata {
 /// parsed URLs so equivalent forms like `https://issuer.example.com` and
 /// `https://issuer.example.com/` match. A `metadata.issuer` that fails to parse
 /// as a URL is rejected.
-fn issuer_matches(server: &Url, advertised_issuer: &str) -> bool {
+pub(super) fn issuer_matches(server: &Url, advertised_issuer: &str) -> bool {
     let Ok(mut advertised) = Url::parse(advertised_issuer) else {
         return false;
     };
@@ -327,12 +328,36 @@ fn issuer_matches(server: &Url, advertised_issuer: &str) -> bool {
     expected == advertised
 }
 
-/// Fetches the discovery document, trying each well-known URL in priority order.
-async fn discover_metadata(
+/// Why a JSON request to the authorization server failed.
+#[derive(Debug, thiserror::Error)]
+pub(super) enum FetchError {
+    #[error(transparent)]
+    Request(#[from] reqwest::Error),
+    #[error("unexpected status {0}")]
+    Status(reqwest::StatusCode),
+}
+
+/// Sends `request` and reads the JSON body of a 2xx response. A 3xx is an
+/// error too: a client that doesn't follow redirects receives it as the final
+/// response, and its body is not the answer.
+pub(super) async fn fetch_json<T: DeserializeOwned>(
+    request: reqwest::RequestBuilder,
+) -> Result<T, FetchError> {
+    let response = request.send().await?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(FetchError::Status(status));
+    }
+    Ok(response.json().await?)
+}
+
+/// Fetches the discovery document, trying each well-known URL in priority order,
+/// and reads the fields `T` declares.
+pub(super) async fn discover_metadata<T: DeserializeOwned>(
     client: &reqwest::Client,
     issuer: &Url,
     timeout: Duration,
-) -> Option<DiscoveryMetadata> {
+) -> Option<T> {
     let Ok(urls) = build_discovery_urls(issuer)
         .inspect_err(|e| warn!(error = %e, "Failed to build discovery URLs"))
     else {
@@ -340,15 +365,7 @@ async fn discover_metadata(
     };
 
     for url in &urls {
-        let fetch = async {
-            client
-                .get(url.as_str())
-                .send()
-                .await?
-                .error_for_status()?
-                .json::<DiscoveryMetadata>()
-                .await
-        };
+        let fetch = fetch_json::<T>(client.get(url.as_str()));
 
         match tokio::time::timeout(timeout, fetch).await {
             Ok(Ok(metadata)) => {
@@ -468,6 +485,30 @@ mod tests {
     use super::KeyResolver;
     use super::*;
     use rstest::rstest;
+
+    #[rstest]
+    #[case::redirect(307)]
+    #[case::not_found(404)]
+    #[case::server_error(500)]
+    #[tokio::test]
+    async fn fetch_json_rejects_a_body_sent_with_a_non_success_status(#[case] status: usize) {
+        let mut server = mockito::Server::new_async().await;
+        let _mock = server
+            .mock("GET", "/document")
+            .with_status(status)
+            .with_body(r#"{"issuer":"https://idp.example.com"}"#)
+            .create_async()
+            .await;
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .expect("valid client");
+
+        let result =
+            fetch_json::<serde_json::Value>(client.get(format!("{}/document", server.url()))).await;
+
+        assert!(matches!(result, Err(FetchError::Status(_))));
+    }
 
     #[rstest]
     // No path - returns 2 URLs (no legacy path-appending)
@@ -611,7 +652,8 @@ mod tests {
         let client = reqwest::Client::new();
         let issuer = Url::parse(&server.url()).expect("mock server URL should be valid");
 
-        let result = discover_metadata(&client, &issuer, Duration::from_secs(5)).await;
+        let result =
+            discover_metadata::<DiscoveryMetadata>(&client, &issuer, Duration::from_secs(5)).await;
 
         discovery_mock.assert();
         let metadata = result.expect("discovery should succeed");
@@ -650,7 +692,8 @@ mod tests {
         let client = reqwest::Client::new();
         let issuer = Url::parse(&server.url()).expect("mock server URL should be valid");
 
-        let result = discover_metadata(&client, &issuer, Duration::from_secs(5)).await;
+        let result =
+            discover_metadata::<DiscoveryMetadata>(&client, &issuer, Duration::from_secs(5)).await;
 
         fail_mock.assert();
         oidc_mock.assert();
@@ -678,7 +721,8 @@ mod tests {
         let client = reqwest::Client::new();
         let issuer = Url::parse(&server.url()).expect("mock server URL should be valid");
 
-        let result = discover_metadata(&client, &issuer, Duration::from_secs(5)).await;
+        let result =
+            discover_metadata::<DiscoveryMetadata>(&client, &issuer, Duration::from_secs(5)).await;
 
         fail_mock1.assert();
         fail_mock2.assert();
@@ -705,7 +749,8 @@ mod tests {
         let client = reqwest::Client::new();
         let issuer = Url::parse(&server.url()).expect("mock server URL should be valid");
 
-        let result = discover_metadata(&client, &issuer, Duration::from_secs(5)).await;
+        let result =
+            discover_metadata::<DiscoveryMetadata>(&client, &issuer, Duration::from_secs(5)).await;
 
         mock.assert();
         let metadata = result.expect("discovery should succeed");

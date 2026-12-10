@@ -284,7 +284,7 @@ impl Claims {
 
 /// Accepts the JWT `aud` claim as either a single string or an array of
 /// strings, normalizing both to a `Vec<String>` (empty when absent).
-fn deserialize_audience<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
+pub(super) fn deserialize_audience<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
