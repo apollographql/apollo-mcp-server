@@ -405,7 +405,7 @@ fn server_span(request: &Request) -> tracing::Span {
 
 /// The methods the OpenTelemetry HTTP conventions recognize. Anything else is
 /// reported as `_OTHER`, with the original in `http.request.method_original`.
-const KNOWN_METHODS: [&str; 9] = [
+pub(super) const KNOWN_METHODS: [&str; 9] = [
     "CONNECT", "DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "TRACE",
 ];
 
