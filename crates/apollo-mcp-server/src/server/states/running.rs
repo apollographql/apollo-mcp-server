@@ -1367,7 +1367,8 @@ impl ServerHandler for McpService {
     }
 
     // SEP-2575 removes this RPC in 2026-07-28, independently of SEP-2577's
-    // deprecation of Logging. Older clients retain the compatibility no-op.
+    // deprecation of Logging. rmcp rejects it with -32601 for 2026-07-28
+    // requests before dispatch, so only older clients reach this no-op.
     #[allow(deprecated)]
     async fn set_level(
         &self,
@@ -1380,16 +1381,6 @@ impl ServerHandler for McpService {
         );
         let metric = OperationMetric::for_request(SetLevelRequestMethod::VALUE, &context);
         in_request_span(request_span, metric, async {
-            // rmcp 3.5 dispatches this method for every version; its modern HTTP
-            // transport maps this method-not-found error to HTTP 404.
-            if context
-                .protocol_version()
-                .is_some_and(|version| version >= ProtocolVersion::V_2026_07_28)
-            {
-                return Err(McpError::method_not_found::<
-                    rmcp::model::SetLevelRequestMethod,
-                >());
-            }
             // We do not advertise the `logging` capability and do not emit
             // `notifications/message`. This override exists only to accept
             // `logging/setLevel` from clients that send it without checking

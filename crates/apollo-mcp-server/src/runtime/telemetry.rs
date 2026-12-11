@@ -583,7 +583,7 @@ pub fn init_tracing_subscriber(config: &Config) -> Result<TelemetryGuard, anyhow
         .with(logging_layer)
         .with(tracing_subscriber::filter::filter_fn(|metadata| {
             rmcp_event_allowed(
-                SUPPRESS_RMCP_DEBUG.load(Ordering::Relaxed),
+                SUPPRESS_RMCP_TRACE.load(Ordering::Relaxed),
                 metadata.target(),
                 metadata.level(),
             )
@@ -604,15 +604,15 @@ pub fn init_tracing_subscriber(config: &Config) -> Result<TelemetryGuard, anyhow
     })
 }
 
-// rmcp debug/trace events include complete request and response payloads,
+// rmcp trace events include complete request and response payloads,
 // including bearer task IDs. This is a hard filter rather than an overridable
 // RUST_LOG directive. It is set by any server build with Tasks enabled and never
 // cleared, so a config reload that enables Tasks reaches the startup subscriber.
-static SUPPRESS_RMCP_DEBUG: AtomicBool = AtomicBool::new(false);
+static SUPPRESS_RMCP_TRACE: AtomicBool = AtomicBool::new(false);
 
-/// Suppress rmcp debug and trace events for the rest of the process.
-pub fn suppress_rmcp_debug() {
-    if !SUPPRESS_RMCP_DEBUG.swap(true, Ordering::Relaxed) {
+/// Suppress rmcp trace events for the rest of the process.
+pub fn suppress_rmcp_trace() {
+    if !SUPPRESS_RMCP_TRACE.swap(true, Ordering::Relaxed) {
         // `FilterFn` caches each callsite's interest on first registration.
         tracing::callsite::rebuild_interest_cache();
     }
@@ -620,7 +620,7 @@ pub fn suppress_rmcp_debug() {
 
 fn rmcp_event_allowed(suppress: bool, target: &str, level: &tracing::Level) -> bool {
     let rmcp = target == "rmcp" || target.starts_with("rmcp::");
-    !suppress || !rmcp || *level <= tracing::Level::INFO
+    !suppress || !rmcp || *level <= tracing::Level::DEBUG
 }
 
 pub struct TelemetryGuard {
@@ -814,13 +814,14 @@ mod tests {
     }
 
     #[rstest]
-    #[case::rmcp_debug_suppressed(true, "rmcp::service", tracing::Level::DEBUG, false)]
+    #[case::rmcp_debug_kept(true, "rmcp::service", tracing::Level::DEBUG, true)]
     #[case::rmcp_trace_suppressed(true, "rmcp", tracing::Level::TRACE, false)]
+    #[case::rmcp_module_trace_suppressed(true, "rmcp::service", tracing::Level::TRACE, false)]
     #[case::rmcp_info_kept(true, "rmcp::service", tracing::Level::INFO, true)]
     #[case::rmcp_warn_kept(true, "rmcp::service", tracing::Level::WARN, true)]
     #[case::other_debug_kept(true, "apollo_mcp_server", tracing::Level::DEBUG, true)]
     #[case::rmcp_prefixed_crate_kept(true, "rmcp_macros", tracing::Level::DEBUG, true)]
-    #[case::unsuppressed_rmcp_debug_kept(false, "rmcp::service", tracing::Level::DEBUG, true)]
+    #[case::unsuppressed_rmcp_trace_kept(false, "rmcp::service", tracing::Level::TRACE, true)]
     fn rmcp_event_filter(
         #[case] suppress: bool,
         #[case] target: &str,
@@ -831,10 +832,10 @@ mod tests {
     }
 
     #[test]
-    fn rmcp_debug_suppression_is_sticky() {
-        suppress_rmcp_debug();
-        suppress_rmcp_debug();
-        assert!(SUPPRESS_RMCP_DEBUG.load(Ordering::Relaxed));
+    fn rmcp_trace_suppression_is_sticky() {
+        suppress_rmcp_trace();
+        suppress_rmcp_trace();
+        assert!(SUPPRESS_RMCP_TRACE.load(Ordering::Relaxed));
     }
 
     /// The attribute keys of the one `mcp.server.operation.duration` data

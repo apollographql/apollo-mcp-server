@@ -78,7 +78,7 @@ fn load_config(config_path: Option<&std::path::Path>) -> anyhow::Result<runtime:
 fn build_server(config_path: Option<&std::path::Path>) -> anyhow::Result<Server> {
     let config = load_config(config_path)?;
     if config.tasks.enabled {
-        runtime::telemetry::suppress_rmcp_debug();
+        runtime::telemetry::suppress_rmcp_trace();
     }
 
     // `Config` redacts secret-wrapped fields in `Debug`, but ordinary header values, including
