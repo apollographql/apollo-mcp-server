@@ -7256,7 +7256,9 @@ mod tests {
         fn saved_authorization_drop_is_logged() {
             load_with_saved_headers(header_map(&[("authorization", "Bearer saved")]));
 
-            assert!(logs_contain("Ignoring saved Authorization header on operation QueryName"));
+            assert!(logs_contain(
+                "Ignoring saved Authorization header on operation QueryName"
+            ));
         }
     }
 }
