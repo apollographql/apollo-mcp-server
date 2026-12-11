@@ -1,4 +1,5 @@
 name: Release Container
+run-name: ${{ github.event_name == 'workflow_dispatch' && format('Release Container {0} {1}', inputs.version, inputs.ref) || github.event.pull_request.title }}
 
 on:
   pull_request:
@@ -11,11 +12,9 @@ on:
         description: Full version tag to publish, including the leading v (e.g. v1.16.0)
         required: true
         type: string
-  workflow_call:
-    inputs:
-      version:
-        description: Version to publish (e.g., 1.2.1-experimental.1)
-        required: true
+      ref:
+        description: Commit or tag to build. It must be on main and its Cargo.toml must have this version. Defaults to the release tag.
+        required: false
         type: string
 
 env:
@@ -23,32 +22,103 @@ env:
   FQDN: ghcr.io/${{ github.repository }}
 
 jobs:
-  get-version:
-    # Run on PR merge from release branch, workflow_dispatch, or workflow_call
-    if: (github.event.pull_request.merged == true && startsWith(github.event.pull_request.head.ref, 'release/')) || inputs.version
+  # A merged release PR runs on refs/pull/N/merge, which the container-release environment
+  # doesn't allow, so hand the release to a run on main instead.
+  dispatch:
+    if: github.event_name == 'pull_request' && github.event.pull_request.merged == true && startsWith(github.event.pull_request.head.ref, 'release/')
     runs-on: ubuntu-latest
-    outputs:
-      version: ${{ steps.store-version.outputs.version }}
+    permissions:
+      actions: write
+      contents: read
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          persist-credentials: false
       - uses: knope-dev/action@v2.1.2
-        if: ${{ !inputs.version }}
         with:
           version: 0.23.1
-      - name: Store version
-        id: store-version
+      - name: Dispatch Release Container on main
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
         run: |
-          if [ -n "${{ inputs.version }}" ]; then
-            echo "version=${{ inputs.version }}" >> $GITHUB_OUTPUT
-          else
-            echo "version=v$(knope get-version)" >> $GITHUB_OUTPUT
+          set -euo pipefail
+          version="v$(knope get-version)"
+          dispatched_after="$(date -u -d '-30 seconds' +%Y-%m-%dT%H:%M:%SZ)"
+          gh workflow run release-container.yml --repo "$GITHUB_REPOSITORY" --ref main -f version="$version" -f ref="$RELEASE_SHA"
+
+          # The dispatch API doesn't return the run it creates, so look it up
+          run_id=""
+          for _ in $(seq 1 30); do
+            run_id="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow release-container.yml --event workflow_dispatch \
+              --json databaseId,createdAt,displayTitle \
+              --jq "map(select(.createdAt >= \"${dispatched_after}\" and (.displayTitle | contains(\"${RELEASE_SHA}\")))) | last | .databaseId // empty")"
+            [[ -n "$run_id" ]] && break
+            sleep 5
+          done
+          if [[ -z "$run_id" ]]; then
+            echo "::error::Couldn't find the dispatched Release Container run"
+            exit 1
           fi
+
+          gh run watch "$run_id" --repo "$GITHUB_REPOSITORY" --interval 15 --exit-status
+
+  validate:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      sha: ${{ steps.check.outputs.sha }}
+      is_latest: ${{ steps.check.outputs.is_latest }}
+    steps:
+      - name: Validate version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          if ! [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z]+\.[0-9]+)?$ ]]; then
+            echo "::error::Expected a version such as v2.1.0 or v2.1.0-rc.1, got '${VERSION}'"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref || format('refs/tags/{0}', inputs.version) }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify release commit
+        id: check
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::The commit to build is not on main"
+            exit 1
+          fi
+          cargo_version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
+          if [[ "v${cargo_version}" != "$VERSION" ]]; then
+            echo "::error::Cargo.toml has version ${cargo_version}, expected ${VERSION#v}"
+            exit 1
+          fi
+          # Only the newest stable version moves `latest` and goes to the MCP Registry
+          newest="$( (git tag -l 'v*' | grep -v -e '-'; echo "$VERSION") | sort -V | tail -n 1)"
+          if [[ "$VERSION" != *-* && "$VERSION" == "$newest" ]]; then
+            echo "is_latest=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "is_latest=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
   # Build a container for x86_64 and aarch64 linux
   build:
     name: Release Container
-    needs: get-version
+    needs: validate
+    environment: container-release
     strategy:
       matrix:
         include:
@@ -60,7 +130,7 @@ jobs:
             platform: linux/arm64
     runs-on: ${{ matrix.os }}
     env:
-      VERSION: ${{ needs.get-version.outputs.version }}
+      VERSION: ${{ needs.validate.outputs.version }}
     permissions:
       contents: read
       packages: write
@@ -69,7 +139,8 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ needs.validate.outputs.sha }}
+          persist-credentials: false
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -99,28 +170,25 @@ jobs:
           tags: ${{ env.FQDN }}:${{ env.VERSION }}-${{ matrix.arch }}
           labels: |
             org.opencontainers.image.created=${{ steps.timestamp.outputs.created }}
-            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.revision=${{ needs.validate.outputs.sha }}
           build-args: |
             SOURCE_DATE_EPOCH=${{ steps.timestamp.outputs.epoch }}
-
-      - name: Get image digest
-        id: digest
-        run: |
-          echo "digest=${{ steps.build.outputs.digest }}" >> $GITHUB_OUTPUT
 
       - name: Generate artifact attestation
         uses: actions/attest-build-provenance@v2
         with:
           subject-name: ${{ env.FQDN }}
-          subject-digest: ${{ steps.digest.outputs.digest }}
+          subject-digest: ${{ steps.build.outputs.digest }}
           push-to-registry: true
 
   bundle:
     name: Bundle into multiarch container
-    needs: [get-version, build]
+    needs: [validate, build]
+    environment: container-release
     runs-on: ubuntu-24.04
     env:
-      VERSION: ${{ needs.get-version.outputs.version }}
+      VERSION: ${{ needs.validate.outputs.version }}
+      IS_LATEST: ${{ needs.validate.outputs.is_latest }}
     permissions:
       contents: read
       packages: write
@@ -145,26 +213,27 @@ jobs:
         run: |
           docker manifest push $FQDN:$VERSION
 
-          # push :latest only if version DOES NOT start with canary OR have a pre-release label (e.g., -rc.1, -experimental.0)
-          if [[ ! "$VERSION" =~ (^canary|-[a-zA-Z]+\.[0-9]+$) ]]; then
+          if [[ "$IS_LATEST" == "true" ]]; then
             docker manifest push $FQDN:latest
           fi
 
   publish-mcp-registry:
-    needs: [get-version, bundle]
-    # This should only trigger on an actual version release, not on a canary and not on an RC or experimental build
-    if: ${{ startsWith(needs.get-version.outputs.version, 'v') && !contains(needs.get-version.outputs.version, '-') }}
-    runs-on: ubuntu-latest
+    needs: [validate, bundle]
+    if: needs.validate.outputs.is_latest == 'true'
+    environment: container-release
+    runs-on: ubuntu-24.04
     permissions:
       id-token: write # Required for OIDC authentication
       contents: read
 
     steps:
       - name: Wait for container to be available
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
         run: |
-          echo "Waiting for container ghcr.io/${{ github.repository }}:${{ needs.get-version.outputs.version }} to be available..."
+          echo "Waiting for container $FQDN:$VERSION to be available..."
           for i in {1..30}; do
-            if docker manifest inspect "ghcr.io/${{ github.repository }}:${{ needs.get-version.outputs.version }}" > /dev/null 2>&1; then
+            if docker manifest inspect "$FQDN:$VERSION" > /dev/null 2>&1; then
               echo "Container is available!"
               exit 0
             fi
@@ -174,14 +243,25 @@ jobs:
           echo "Container did not become available within 5 minutes"
           exit 1
 
+      # server.json was updated by knope in the release PR (see knope.toml)
       - name: Checkout code
         uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.validate.outputs.sha }}
+          persist-credentials: false
 
       - name: Install mcp-publisher
+        # Update by hand: take the SHA-256 from the release's checksums file
+        env:
+          MCP_PUBLISHER_VERSION: v1.8.23
+          MCP_PUBLISHER_SHA256: d338561760933e87af6dfce4673b0b9e76d2bb7b954f8d090a9285a77a2d449c
         run: |
-          curl -L "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_$(uname -s | tr '[:upper:]' '[:lower:]')_$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').tar.gz" | tar xz mcp-publisher
+          set -euo pipefail
+          curl -fsSL -o mcp-publisher.tar.gz \
+            "https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}/mcp-publisher_linux_amd64.tar.gz"
+          echo "${MCP_PUBLISHER_SHA256}  mcp-publisher.tar.gz" | sha256sum --check
+          tar xzf mcp-publisher.tar.gz mcp-publisher
 
-      # server.json will have already been updated by knope in the prep-release.yml job (see knope.toml)
       - name: Authenticate to MCP Registry
         run: ./mcp-publisher login github-oidc
 

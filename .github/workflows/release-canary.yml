@@ -19,12 +19,16 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 concurrency:
   group: canary-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  REGISTRY: ghcr.io
+  FQDN: ghcr.io/${{ github.repository }}
+
+# Canary images only get a canary-* tag. They never move `latest` or go to the MCP Registry.
 jobs:
   compute_canary_version:
     runs-on: ubuntu-24.04
@@ -38,14 +42,90 @@ jobs:
           DATE=$(date -u +%Y%m%dT%H%M%SZ)
           echo "version=canary-${DATE}-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
 
-  release_canary_container:
+  # Build a container for x86_64 and aarch64 linux
+  build:
+    name: Canary Container
     needs: compute_canary_version
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            arch: amd64
+            platform: linux/amd64
+          - os: ubuntu-24.04-arm
+            arch: arm64
+            platform: linux/arm64
+    runs-on: ${{ matrix.os }}
+    env:
+      VERSION: ${{ needs.compute_canary_version.outputs.version }}
     permissions:
       contents: read
       packages: write
       attestations: write
       id-token: write
-    uses: ./.github/workflows/release-container.yml
-    with:
-      version: ${{ needs.compute_canary_version.outputs.version }}
-    secrets: inherit
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to the Container registry
+        uses: docker/login-action@65b78e6e13532edd9afa3aa52ac7964289d1a9c1
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Get commit timestamp
+        id: timestamp
+        run: |
+          echo "created=$(git log -1 --format='%aI')" >> $GITHUB_OUTPUT
+          echo "epoch=$(git log -1 --format='%at')" >> $GITHUB_OUTPUT
+
+      - name: Build and push container
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: ${{ matrix.platform }}
+          push: true
+          provenance: false
+          tags: ${{ env.FQDN }}:${{ env.VERSION }}-${{ matrix.arch }}
+          labels: |
+            org.opencontainers.image.created=${{ steps.timestamp.outputs.created }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          build-args: |
+            SOURCE_DATE_EPOCH=${{ steps.timestamp.outputs.epoch }}
+
+      - name: Generate artifact attestation
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-name: ${{ env.FQDN }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+
+  bundle:
+    name: Bundle into multiarch container
+    needs: [compute_canary_version, build]
+    runs-on: ubuntu-24.04
+    env:
+      VERSION: ${{ needs.compute_canary_version.outputs.version }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Log in to the Container registry
+        uses: docker/login-action@65b78e6e13532edd9afa3aa52ac7964289d1a9c1
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Create and push multiarch manifest
+        run: |
+          docker manifest create $FQDN:$VERSION $FQDN:$VERSION-amd64 $FQDN:$VERSION-arm64
+          docker manifest annotate $FQDN:$VERSION $FQDN:$VERSION-amd64 --arch amd64
+          docker manifest annotate $FQDN:$VERSION $FQDN:$VERSION-arm64 --arch arm64
+          docker manifest push $FQDN:$VERSION
