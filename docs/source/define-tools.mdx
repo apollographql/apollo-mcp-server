@@ -129,7 +129,7 @@ If you want to use dynamic variables that the LLM can modify, remove any variabl
 
 #### Setting operation collection headers
 
-Headers saved in the **Headers** panel of a saved operation are sent with that operation and replace any header with the same name that the server would otherwise send. The exception is `Authorization`: the server ignores a saved `Authorization` header and logs a warning when the operation loads. To send a credential with every request, set it in [`headers`](/apollo-mcp-server/config-file#static-headers) in the config file. When [auth](/apollo-mcp-server/auth) is configured, the client's validated token replaces that header unless [`disable_auth_token_passthrough`](/apollo-mcp-server/config-file#auth) is set. To send a different credential for each operation, set it in an [`on_execute_graphql_operation`](/apollo-mcp-server/rhai-lifecycle#on_execute_graphql_operation) hook.
+The server ignores headers saved in the **Headers** panel of a saved operation. When an operation that has saved headers loads, the server logs a warning that names the operation and the headers it ignored. To send a header with every request, set it in [`headers`](/apollo-mcp-server/config-file#static-headers) in the config file. When [auth](/apollo-mcp-server/auth) is configured, the client's validated token replaces a static `Authorization` header unless [`disable_auth_token_passthrough`](/apollo-mcp-server/config-file#auth) is set. To send a different header for each operation, set it in an [`on_execute_graphql_operation`](/apollo-mcp-server/rhai-lifecycle#on_execute_graphql_operation) hook, which can read the tool name.
 
 ### From persisted query manifests
 

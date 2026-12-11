@@ -1,21 +1,22 @@
-use std::{collections::HashMap, str::FromStr as _};
+use std::collections::HashMap;
 
-use apollo_compiler::validation::Valid;
+use apollo_compiler::{ast, validation::Valid};
 use apollo_mcp_registry::platform_api::operation_collections::{
     collection_poller::OperationData, error::CollectionError,
 };
-use http::{HeaderMap, HeaderName, HeaderValue};
 use serde_json::Value;
+use tracing::warn;
 
 use crate::{custom_scalar_map::CustomScalarMap, errors::OperationError};
 
 use super::{AnnotationOverrides, MutationMode, ParamHeaders, operation::Operation};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct RawOperation {
     pub(crate) source_text: String,
-    pub(super) headers: Option<HeaderMap<HeaderValue>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) variables: Option<HashMap<String, Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) source_path: Option<String>,
 }
 
@@ -52,7 +53,6 @@ impl From<(String, Option<String>)> for RawOperation {
     fn from((source_text, source_path): (String, Option<String>)) -> Self {
         Self {
             source_text,
-            headers: None,
             variables: None,
             source_path,
         }
@@ -76,62 +76,43 @@ impl TryFrom<&OperationData> for RawOperation {
             None
         };
 
-        let headers = if let Some(headers) = operation_data.headers.as_ref() {
-            let mut header_map = HeaderMap::new();
-            for header in headers {
-                header_map.insert(
-                    HeaderName::from_str(&header.0).map_err(CollectionError::HeaderName)?,
-                    HeaderValue::from_str(&header.1).map_err(CollectionError::HeaderValue)?,
-                );
-            }
-            Some(header_map)
-        } else {
-            None
-        };
+        warn_about_saved_headers(operation_data);
 
         Ok(Self {
             source_text: operation_data.source_text.clone(),
-            headers,
             variables,
             source_path: None,
         })
     }
 }
 
-// TODO: This can be greatly simplified by using `serde::serialize_with` on the specific field that does not
-// implement `Serialize`.
-// Custom Serialize implementation for RawOperation
-// This is needed because reqwest HeaderMap/HeaderValue/HeaderName don't derive Serialize
-impl serde::Serialize for RawOperation {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        use serde::ser::SerializeStruct;
-        let mut state = serializer.serialize_struct("RawOperation", 3)?;
-        state.serialize_field("source_text", &self.source_text)?;
-        if let Some(ref variables) = self.variables {
-            state.serialize_field("variables", variables)?;
-        }
-        if let Some(ref headers) = self.headers {
-            state.serialize_field(
-                "headers",
-                headers
-                    .iter()
-                    .map(|(name, value)| {
-                        format!("{}: {}", name, value.to_str().unwrap_or_default())
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n")
-                    .as_str(),
-            )?;
-        }
-        if let Some(ref path) = self.source_path {
-            state.serialize_field("source_path", path)?;
-        }
+/// Headers saved with an operation in a GraphOS collection are never sent. Warns with the
+/// header names only, so saved values stay out of the logs.
+fn warn_about_saved_headers(operation_data: &OperationData) {
+    let Some(headers) = operation_data.headers.as_ref().filter(|h| !h.is_empty()) else {
+        return;
+    };
+    let names = headers
+        .iter()
+        .map(|(name, _)| format!("{name:?}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let operation = operation_name(&operation_data.source_text)
+        .unwrap_or_else(|| format!("in collection entry {}", operation_data.id));
+    warn!("Ignoring headers saved with operation {operation}: {names}");
+}
 
-        state.end()
-    }
+fn operation_name(source_text: &str) -> Option<String> {
+    let document = ast::Document::parse(source_text, "operation.graphql").ok()?;
+    document
+        .definitions
+        .iter()
+        .find_map(|definition| match definition {
+            ast::Definition::OperationDefinition(operation) => {
+                operation.name.as_ref().map(|name| name.to_string())
+            }
+            _ => None,
+        })
 }
 
 #[cfg(test)]

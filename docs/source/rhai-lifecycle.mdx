@@ -75,15 +75,10 @@ A hook can add or replace headers, but it can't remove them.
 3. The client's validated OAuth token as `Authorization`, when [auth](/apollo-mcp-server/auth) is configured and [`disable_auth_token_passthrough`](/apollo-mcp-server/config-file#auth) isn't set
 4. The client's `mcp-session-id` header, when the client sends one
 5. Changes made by `on_execute_graphql_operation`
-6. Headers saved with the operation itself, such as headers saved with an operation in a GraphOS operation collection. The server ignores a saved `Authorization` header and logs a warning when the operation loads.
+
+Headers saved with an operation in a GraphOS operation collection are never sent. For more information, go to [Setting operation collection headers](/apollo-mcp-server/define-tools#setting-operation-collection-headers).
 
 With the `stdio` transport, there's no client request, so steps 2 through 4 don't apply and `ctx.headers` starts with only the static headers.
-
-<Caution>
-
-Headers saved with an operation replace hook-set headers that have the same name, except `Authorization`. The server records a replacement only in a debug-level log, so the hook appears to succeed. For example, if the hook sets `x-tenant` and the operation was saved with its own `x-tenant` header, the saved value is sent. The `execute` tool has no saved headers, so the hook's headers always apply to it.
-
-</Caution>
 
 ### The incoming_request object
 
