@@ -127,6 +127,10 @@ Then, every time the LLM calls the `GetProduct` operation, the `productId` varia
 
 If you want to use dynamic variables that the LLM can modify, remove any variables from the Variables panel and save that operation to the collection.
 
+#### Setting operation collection headers
+
+The server ignores headers saved in the **Headers** panel of a saved operation. When an operation that has saved headers loads, the server logs a warning that names the operation and the headers it ignored. To send a header with every request, set it in [`headers`](/apollo-mcp-server/config-file#static-headers) in the config file. When [auth](/apollo-mcp-server/auth) is configured, the client's validated token replaces a static `Authorization` header unless [`disable_auth_token_passthrough`](/apollo-mcp-server/config-file#auth) is set. To send a different header for each operation, set it in an [`on_execute_graphql_operation`](/apollo-mcp-server/rhai-lifecycle#on_execute_graphql_operation) hook, which can read the tool name.
+
 ### From persisted query manifests
 
 Apollo MCP Server supports reading GraphQL operations from Apollo-formatted [persisted query manifest](/graphos/platform/security/persisted-queries#manifest-format) files.

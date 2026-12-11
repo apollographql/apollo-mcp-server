@@ -489,23 +489,7 @@ impl graphql::Executable for Operation {
     }
 
     fn headers(&self, default_headers: &HeaderMap<HeaderValue>) -> HeaderMap<HeaderValue> {
-        match self.inner.headers.as_ref() {
-            None => default_headers.clone(),
-            Some(raw_headers) if default_headers.is_empty() => raw_headers.clone(),
-            Some(raw_headers) => {
-                let mut headers = default_headers.clone();
-                raw_headers.iter().for_each(|(key, value)| {
-                    if headers.contains_key(key) {
-                        tracing::debug!(
-                            "Header {} has a default value, overwriting with operation value",
-                            key
-                        );
-                    }
-                    headers.insert(key, value.clone());
-                });
-                headers
-            }
-        }
+        default_headers.clone()
     }
 }
 
@@ -960,7 +944,6 @@ mod tests {
             Operation::from_raw(
                 RawOperation {
                     source_text: "query QueryName($id: ID) { id }".to_string(),
-                    headers: None,
                     variables: None,
                     source_path: None,
                 },
@@ -1002,7 +985,6 @@ mod tests {
         let operation = Operation::from_raw(
             RawOperation {
                 source_text: "query QueryName($id: ID) { id }".to_string(),
-                headers: None,
                 variables: None,
                 source_path: None,
             },
@@ -1173,7 +1155,6 @@ mod tests {
             RawOperation {
                 source_text: r#"query QueryName($id: ID = "abc", $flag: Boolean! = true, $limit: Int!) { id }"#
                     .to_string(),
-                headers: None,
                 variables: None,
                 source_path: None,
             },
@@ -1227,7 +1208,6 @@ mod tests {
                 source_text:
                     "query QueryName($input: RealInputObject!, $ids: [ID!], $name: String) { id }"
                         .to_string(),
-                headers: None,
                 variables: None,
                 source_path: None,
             },
@@ -1319,7 +1299,6 @@ mod tests {
             RawOperation {
                 source_text: r#"query QueryName($id: ID = "abc", $flag: Boolean! = true, $name: String) { id }"#
                     .to_string(),
-                headers: None,
                 variables,
                 source_path: None,
             },
@@ -1405,7 +1384,6 @@ mod tests {
         let operation = Operation::from_raw(
             RawOperation {
                 source_text: "query QueryName($id: ID!) { id }".to_string(),
-                headers: None,
                 variables: None,
                 source_path: None,
             },
@@ -1565,7 +1543,6 @@ mod tests {
         let operation = Operation::from_raw(
             RawOperation {
                 source_text: "query QueryName($id: [ID]!) { id }".to_string(),
-                headers: None,
                 variables: None,
                 source_path: None,
             },
@@ -1745,7 +1722,6 @@ mod tests {
         let operation = Operation::from_raw(
             RawOperation {
                 source_text: "query QueryName($id: [ID!]!) { id }".to_string(),
-                headers: None,
                 variables: None,
                 source_path: None,
             },
@@ -1911,7 +1887,6 @@ mod tests {
         let operation = Operation::from_raw(
             RawOperation {
                 source_text: "query QueryName($id: [ID]) { id }".to_string(),
-                headers: None,
                 variables: None,
                 source_path: None,
             },
@@ -2099,7 +2074,6 @@ mod tests {
         let operation = Operation::from_raw(
             RawOperation {
                 source_text: "query QueryName($id: [ID!]) { id }".to_string(),
-                headers: None,
                 variables: None,
                 source_path: None,
             },
@@ -2273,7 +2247,6 @@ mod tests {
         let operation = Operation::from_raw(
             RawOperation {
                 source_text: "query QueryName($id: [[ID]]) { id }".to_string(),
-                headers: None,
                 variables: None,
                 source_path: None,
             },
@@ -2481,7 +2454,6 @@ mod tests {
         let operation = Operation::from_raw(
             RawOperation {
                 source_text: "query QueryName($id: RealInputObject) { id }".to_string(),
-                headers: None,
                 variables: None,
                 source_path: None,
             },
@@ -2658,7 +2630,6 @@ mod tests {
         let operation = Operation::from_raw(
             RawOperation {
                 source_text: "query QueryName($id: RealEnum!) { id }".to_string(),
-                headers: None,
                 variables: None,
                 source_path: None,
             },
@@ -2816,7 +2787,6 @@ mod tests {
         let operation = Operation::from_raw(
             RawOperation {
                 source_text: "query QueryName { id } query QueryName { id }".to_string(),
-                headers: None,
                 variables: None,
                 source_path: Some("operation.graphql".to_string()),
             },
@@ -2848,7 +2818,6 @@ mod tests {
         let operation = Operation::from_raw(
             RawOperation {
                 source_text: "query { id }".to_string(),
-                headers: None,
                 variables: None,
                 source_path: Some("operation.graphql".to_string()),
             },
@@ -2881,7 +2850,6 @@ mod tests {
         let operation = Operation::from_raw(
             RawOperation {
                 source_text: "fragment Test on Query { id }".to_string(),
-                headers: None,
                 variables: None,
                 source_path: Some("operation.graphql".to_string()),
             },
@@ -2911,7 +2879,6 @@ mod tests {
         let operation = Operation::from_raw(
             RawOperation {
                 source_text: "type Query { id: String }".to_string(),
-                headers: None,
                 variables: None,
                 source_path: None,
             },
@@ -2940,7 +2907,6 @@ mod tests {
         let operation = Operation::from_raw(
             RawOperation {
                 source_text: "query QueryName($id: FakeType) { id }".to_string(),
-                headers: None,
                 variables: None,
                 source_path: None,
             },
@@ -3100,7 +3066,6 @@ mod tests {
         let operation = Operation::from_raw(
             RawOperation {
                 source_text: "query QueryName($id: RealCustomScalar) { id }".to_string(),
-                headers: None,
                 variables: None,
                 source_path: None,
             },
@@ -3267,7 +3232,6 @@ mod tests {
         let operation = Operation::from_raw(
             RawOperation {
                 source_text: "query QueryName($id: RealCustomScalar) { id }".to_string(),
-                headers: None,
                 variables: None,
                 source_path: None,
             },
@@ -3440,7 +3404,6 @@ mod tests {
         let operation = Operation::from_raw(
             RawOperation {
                 source_text: "query QueryName($id: RealCustomScalar) { id }".to_string(),
-                headers: None,
                 variables: None,
                 source_path: None,
             },
@@ -3725,7 +3688,6 @@ mod tests {
             }
             "###
                 .to_string(),
-                headers: None,
                 variables: None,
                 source_path: None,
             },
@@ -3815,7 +3777,6 @@ mod tests {
             }
             "###
                 .to_string(),
-                headers: None,
                 variables: None,
                 source_path: None,
             },
@@ -3851,7 +3812,6 @@ mod tests {
             }
             "###
                 .to_string(),
-                headers: None,
                 variables: None,
                 source_path: None,
             },
@@ -3879,7 +3839,6 @@ mod tests {
         let operation = Operation::from_raw(
             RawOperation {
                 source_text: r###"query GetABZ($state: String!) { id enum }"###.to_string(),
-                headers: None,
                 variables: None,
                 source_path: None,
             },
@@ -3911,7 +3870,6 @@ mod tests {
         let operation = Operation::from_raw(
             RawOperation {
                 source_text: r###"query GetABZ($state: String!) { id enum }"###.to_string(),
-                headers: None,
                 variables: None,
                 source_path: None,
             },
@@ -3948,7 +3906,6 @@ mod tests {
         let operation = Operation::from_raw(
             RawOperation {
                 source_text: r###"query GetABZ($state: String!) { id enum }"###.to_string(),
-                headers: None,
                 variables: None,
                 source_path: None,
             },
@@ -3981,7 +3938,6 @@ mod tests {
                 }
             }"###
                     .to_string(),
-                headers: None,
                 variables: None,
                 source_path: None,
             },
@@ -4184,7 +4140,6 @@ mod tests {
         let operation = Operation::from_raw(
             RawOperation {
                 source_text: "query QueryName($id: ID, $name: String) { id }".to_string(),
-                headers: None,
                 variables: Some(HashMap::from([(
                     "id".to_string(),
                     serde_json::Value::String("v".to_string()),
@@ -4339,7 +4294,6 @@ mod tests {
             RawOperation {
                 source_text: "query QueryName($idArg: ID) { customQuery(id: $idArg) { id } }"
                     .to_string(),
-                headers: None,
                 variables: None,
                 source_path: None,
             },
@@ -4383,7 +4337,6 @@ mod tests {
         let operation = Operation::from_raw(
             RawOperation {
                 source_text: "query QueryName($idArg: ID, $flag: Boolean) { customQuery(id: $idArg, flag: $flag) { id @skip(if: $flag) } }".to_string(),
-                headers: None,
                 variables: None,
                 source_path: None,
             },
@@ -4438,7 +4391,6 @@ mod tests {
         let operation = Operation::from_raw(
             RawOperation {
                 source_text: "query QueryName($idArg: ID, $skipArg: Boolean) { customQuery(id: $idArg) { id @skip(if: $skipArg) } }".to_string(),
-                headers: None,
                 variables: None,
                 source_path: None,
             },
@@ -4492,7 +4444,6 @@ mod tests {
         let source_text = "query GetUser($id: ID!) { user(id: $id) { name email } }";
         let raw_op = RawOperation {
             source_text: source_text.to_string(),
-            headers: None,
             variables: None,
             source_path: None,
         };
@@ -4521,7 +4472,6 @@ mod tests {
             "mutation CreateUser($input: UserInput!) { createUser(input: $input) { id name } }";
         let raw_op = RawOperation {
             source_text: source_text.to_string(),
-            headers: None,
             variables: None,
             source_path: None,
         };
@@ -4549,7 +4499,6 @@ mod tests {
         let operation = Operation::from_raw(
             RawOperation {
                 source_text: "# operation description\nquery QueryName(# id comment override\n$idArg: ID) { customQuery(id: $idArg) { id } }".to_string(),
-                headers: None,
                 variables: None,
                 source_path: None,
             },
@@ -4593,7 +4542,6 @@ mod tests {
         let operation = Operation::from_raw(
             RawOperation {
                 source_text: "# operation description\nquery QueryName(# id comment override\n # multi-line comment \n$idArg: ID) { customQuery(id: $idArg) { id } }".to_string(),
-                headers: None,
                 variables: None,
                 source_path: None,
             },
@@ -4718,7 +4666,6 @@ mod tests {
         let operation = Operation::from_raw(
             RawOperation {
                 source_text: "query QueryName # a comment (with parens)\n(# id comment override\n # multi-line comment \n$idArg: ID) { customQuery(id: $idArg) { id } }".to_string(),
-                headers: None,
                 variables: None,
                 source_path: None,
             },
@@ -4762,7 +4709,6 @@ mod tests {
         let operation = Operation::from_raw(
             RawOperation {
                 source_text: "#  operation comment\n\nquery QueryName # a comment \n#     extra space\n\n\n#  blank lines (with parens)\n\n# another (paren)\n(# id comment override\n # multi-line comment \n$idArg: ID\n, \n# a flag\n$flag: Boolean) { customQuery(id: $idArg, skip: $flag) { id } }".to_string(),
-                headers: None,
                 variables: None,
                 source_path: None,
             },
@@ -4817,7 +4763,6 @@ mod tests {
         let operation = Operation::from_raw(
             RawOperation {
                 source_text: "query QueryName { customQuery(id: \"123\") { id } }".to_string(),
-                headers: None,
                 variables: None,
                 source_path: None,
             },
@@ -4849,7 +4794,6 @@ mod tests {
         let operation = Operation::from_raw(
             RawOperation {
                 source_text: "query QueryName(# id arg\n $idArg: ID,,\n,,\n # a flag\n $flag: Boolean,  ,,) { customQuery(id: $idArg, flag: $flag) { id } }".to_string(),
-                headers: None,
                 variables: None,
                 source_path: None,
             },
@@ -4904,7 +4848,6 @@ mod tests {
         let operation = Operation::from_raw(
             RawOperation {
                 source_text: "query TestOp { testOp { id } }".to_string(),
-                headers: None,
                 variables: None,
                 source_path: None,
             },
@@ -4936,7 +4879,6 @@ mod tests {
         let operation = Operation::from_raw(
             RawOperation {
                 source_text: "query QueryName($objects: [RealInputObject]) { id }".to_string(),
-                headers: None,
                 variables: None,
                 source_path: None,
             },
@@ -5178,7 +5120,6 @@ mod tests {
         let operation = Operation::from_raw(
             RawOperation {
                 source_text: "query QueryName($objects: [RealInputObject!]!) { id }".to_string(),
-                headers: None,
                 variables: None,
                 source_path: None,
             },
@@ -5399,7 +5340,6 @@ mod tests {
             Operation::from_raw(
                 RawOperation {
                     source_text: "subscription SubscriptionName { id }".to_string(),
-                    headers: None,
                     variables: None,
                     source_path: None,
                 },
@@ -5424,7 +5364,6 @@ mod tests {
             Operation::from_raw(
                 RawOperation {
                     source_text: "mutation MutationName { id }".to_string(),
-                    headers: None,
                     variables: None,
                     source_path: None,
                 },
@@ -5449,7 +5388,6 @@ mod tests {
         let operation = Operation::from_raw(
             RawOperation {
                 source_text: "mutation MutationName { id }".to_string(),
-                headers: None,
                 variables: None,
                 source_path: None,
             },
@@ -5581,7 +5519,6 @@ mod tests {
             },
             inner: RawOperation {
                 source_text: "mutation MutationName { id }",
-                headers: None,
                 variables: None,
                 source_path: None,
             },
@@ -5599,7 +5536,6 @@ mod tests {
         let operation = Operation::from_raw(
             RawOperation {
                 source_text: "mutation MutationName { id }".to_string(),
-                headers: None,
                 variables: None,
                 source_path: None,
             },
@@ -5731,7 +5667,6 @@ mod tests {
             },
             inner: RawOperation {
                 source_text: "mutation MutationName { id }",
-                headers: None,
                 variables: None,
                 source_path: None,
             },
@@ -5749,7 +5684,6 @@ mod tests {
         let operation = Operation::from_raw(
             RawOperation {
                 source_text: "query QueryName { id }".to_string(),
-                headers: None,
                 variables: None,
                 source_path: None,
             },
@@ -6002,7 +5936,6 @@ mod tests {
         let operation = Operation::from_raw(
             RawOperation {
                 source_text: "query QueryName($id: ID) { id }".to_string(),
-                headers: None,
                 variables: None,
                 source_path: None,
             },
@@ -6031,7 +5964,6 @@ mod tests {
         let operation = Operation::from_raw(
             RawOperation {
                 source_text: "query QueryName($id: ID) { id }".to_string(),
-                headers: None,
                 variables: None,
                 source_path: None,
             },
@@ -6068,7 +6000,6 @@ mod tests {
             RawOperation {
                 source_text: "# Comment-based description\nquery QueryName($id: ID) { id }"
                     .to_string(),
-                headers: None,
                 variables: None,
                 source_path: None,
             },
@@ -6853,7 +6784,6 @@ mod tests {
         let operation = Operation::from_raw(
             RawOperation {
                 source_text: "query GetId { id }".to_string(),
-                headers: None,
                 variables: None,
                 source_path: None,
             },
@@ -6891,7 +6821,6 @@ mod tests {
         let operation = Operation::from_raw(
             RawOperation {
                 source_text: "query GetId { id }".to_string(),
-                headers: None,
                 variables: None,
                 source_path: None,
             },
@@ -6925,7 +6854,6 @@ mod tests {
         let operation = Operation::from_raw(
             RawOperation {
                 source_text: "query GetId { id }".to_string(),
-                headers: None,
                 variables: None,
                 source_path: None,
             },
@@ -6951,7 +6879,6 @@ mod tests {
         let operation = Operation::from_raw(
             RawOperation {
                 source_text: "query GetId { id }".to_string(),
-                headers: None,
                 variables: None,
                 source_path: None,
             },
@@ -7024,7 +6951,6 @@ mod tests {
             .unwrap();
             let raw = RawOperation {
                 source_text: format!("query GetWorkflow({variables}) {{ workflow }}"),
-                headers: None,
                 variables: Some(HashMap::from([("fixed".to_string(), json!("value"))])),
                 source_path: None,
             };
@@ -7114,7 +7040,6 @@ mod tests {
         fn fixed_variable_is_rejected() {
             let raw = RawOperation {
                 source_text: "query GetWorkflow($fixed: ID) { workflow(id: $fixed) }".into(),
-                headers: None,
                 variables: Some(HashMap::from([("fixed".to_string(), json!("value"))])),
                 source_path: None,
             };
@@ -7143,6 +7068,155 @@ mod tests {
                 "Operation GetWorkflow: variable `$fixed` can't be mirrored into a header: \
                  the operation's `variables` fix its value, so it is not a tool parameter"
             );
+        }
+    }
+
+    mod saved_headers {
+        use std::str::FromStr as _;
+
+        use apollo_mcp_registry::platform_api::operation_collections::collection_poller::OperationData;
+        use http::{HeaderMap, HeaderName, HeaderValue, header::AUTHORIZATION};
+        use tracing_test::traced_test;
+
+        use crate::{graphql::Executable as _, operations::RawOperation};
+
+        use super::SCHEMA;
+
+        fn entry(source_text: &str, saved: &[(&str, &str)]) -> OperationData {
+            OperationData {
+                id: "entry-1".to_string(),
+                last_updated_at: String::new(),
+                source_text: source_text.to_string(),
+                headers: Some(
+                    saved
+                        .iter()
+                        .map(|(name, value)| (name.to_string(), value.to_string()))
+                        .collect(),
+                ),
+                variables: None,
+            }
+        }
+
+        fn header_map(pairs: &[(&str, &str)]) -> HeaderMap<HeaderValue> {
+            pairs
+                .iter()
+                .map(|(name, value)| {
+                    (
+                        HeaderName::from_str(name).unwrap(),
+                        HeaderValue::from_str(value).unwrap(),
+                    )
+                })
+                .collect()
+        }
+
+        fn load(data: &OperationData) -> super::Operation {
+            RawOperation::try_from(data)
+                .unwrap()
+                .into_operation(
+                    &SCHEMA,
+                    None,
+                    super::MutationMode::None,
+                    false,
+                    false,
+                    false,
+                    &super::HashMap::new(),
+                    &super::HashMap::new(),
+                    &super::HashMap::new(),
+                )
+                .unwrap()
+                .unwrap()
+        }
+
+        #[test]
+        fn saved_headers_do_not_replace_server_headers() {
+            let operation = load(&entry(
+                "query QueryName { id }",
+                &[("authorization", "Bearer saved"), ("x-team", "saved")],
+            ));
+            let server = header_map(&[("authorization", "Bearer server"), ("x-team", "server")]);
+
+            let sent = operation.headers(&server);
+
+            assert_eq!(sent, server);
+        }
+
+        #[test]
+        fn saved_headers_are_not_sent_when_server_sets_none() {
+            let operation = load(&entry(
+                "query QueryName { id }",
+                &[
+                    ("authorization", "Bearer saved"),
+                    ("cookie", "session=saved"),
+                    ("x-api-key", "saved"),
+                ],
+            ));
+
+            let sent = operation.headers(&HeaderMap::new());
+
+            assert!(sent.is_empty());
+            assert!(sent.get(AUTHORIZATION).is_none());
+        }
+
+        #[test]
+        fn invalid_saved_header_does_not_skip_operation() {
+            let data = entry("query QueryName { id }", &[("bad header", "value\n")]);
+
+            assert!(RawOperation::try_from(&data).is_ok());
+        }
+
+        #[traced_test]
+        #[test]
+        fn ignored_headers_are_logged_by_name_only() {
+            load(&entry(
+                "query QueryName { id }",
+                &[("authorization", "Bearer saved-secret"), ("x-team", "a")],
+            ));
+
+            assert!(logs_contain(
+                r#"Ignoring headers saved with operation QueryName: "authorization", "x-team""#
+            ));
+            assert!(!logs_contain("saved-secret"));
+        }
+
+        #[traced_test]
+        #[test]
+        fn unnamed_operation_is_logged_by_entry_id() {
+            RawOperation::try_from(&entry("{ id }", &[("x-team", "a")])).unwrap();
+
+            assert!(logs_contain(
+                r#"Ignoring headers saved with operation in collection entry entry-1: "x-team""#
+            ));
+        }
+
+        #[traced_test]
+        #[test]
+        fn warning_names_operation_after_leading_fragment() {
+            RawOperation::try_from(&entry(
+                "fragment F on Query { id } query QueryName { ...F }",
+                &[("x-team", "a")],
+            ))
+            .unwrap();
+
+            assert!(logs_contain(
+                r#"Ignoring headers saved with operation QueryName: "x-team""#
+            ));
+        }
+
+        #[traced_test]
+        #[test]
+        fn header_name_is_escaped_in_warning() {
+            RawOperation::try_from(&entry("query QueryName { id }", &[("x-a\nforged", "v")]))
+                .unwrap();
+
+            assert!(logs_contain(r#""x-a\nforged""#));
+        }
+
+        #[traced_test]
+        #[test]
+        fn no_warning_without_saved_headers() {
+            RawOperation::try_from(&entry("query QueryName { id }", &[])).unwrap();
+
+            assert!(!logs_contain("Ignoring headers saved"));
         }
     }
 }
