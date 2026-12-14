@@ -183,10 +183,6 @@ Keep the exchange inside the hook. Top-level statements run again before every h
 
 Hooks for concurrent tool calls run in parallel, so a slow token endpoint delays only the tool call waiting on it. Set `timeout` to bound that delay.
 
-### Headers saved with an operation take precedence
-
-An operation saved with its own `Authorization` header, such as one saved in a GraphOS operation collection, sends that value instead of the exchanged token. The server records this only in a debug-level log. Remove `Authorization` from operations that should use the exchanged token. For more information, go to [Header order](/apollo-mcp-server/rhai-lifecycle#header-order).
-
 ### Expression complexity
 
 Building a request body in one long expression can fail with `Expression exceeds maximum complexity`. The example builds the body across multiple statements and moves the inner loop into `percent_encode_char` to stay within Rhai's nesting limit. For more information, go to [Script limits](/apollo-mcp-server/rhai-getting-started#script-limits).

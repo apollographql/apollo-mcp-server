@@ -1,12 +1,9 @@
-use reqwest::header::{InvalidHeaderName, InvalidHeaderValue};
+use reqwest::header::InvalidHeaderValue;
 
 use crate::platform_api::RequestError;
 
 #[derive(Debug, thiserror::Error)]
 pub enum CollectionError {
-    #[error(transparent)]
-    HeaderName(InvalidHeaderName),
-
     #[error(transparent)]
     HeaderValue(InvalidHeaderValue),
 

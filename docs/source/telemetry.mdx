@@ -37,8 +37,8 @@ disable its tracing span. Enabled downstream spans and Rhai `trace_id` values
 continue to use the selected request trace. If the HTTP span is also filtered,
 HTTP tracing headers still provide the fallback context.
 
-Explicit HTTP headers supplied through `headers`, `forward_headers`, operation
-headers, or execution hooks keep their existing behavior. Automatic context
+Explicit HTTP headers supplied through `headers`, `forward_headers`, or
+execution hooks keep their existing behavior. Automatic context
 injection regenerates `traceparent` and `tracestate` from the active span, but
 replaces `baggage` only when the context has baggage to inject. For example,
 `_meta.baggage: ""` clears the request's baggage context but does not remove a
