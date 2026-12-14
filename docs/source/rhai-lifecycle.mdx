@@ -76,7 +76,7 @@ A hook can add or replace headers, but it can't remove them.
 4. The client's `mcp-session-id` header, when the client sends one
 5. Changes made by `on_execute_graphql_operation`
 
-Headers saved with an operation in a GraphOS operation collection are never sent. For more information, go to [Setting operation collection headers](/apollo-mcp-server/define-tools#setting-operation-collection-headers).
+Headers saved with an operation in a GraphOS operation collection are never sent. For more information, go to [Operation collection headers](/apollo-mcp-server/define-tools#operation-collection-headers).
 
 With the `stdio` transport, there's no client request, so steps 2 through 4 don't apply and `ctx.headers` starts with only the static headers.
 

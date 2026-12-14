@@ -6,7 +6,6 @@ use apollo_compiler::{
     parser::Parser,
     schema::ExtendedType,
 };
-use http::{HeaderMap, HeaderValue};
 use regex::Regex;
 use rmcp::model::{Tool, ToolAnnotations};
 use schemars::{Schema, json_schema};
@@ -486,10 +485,6 @@ impl graphql::Executable for Operation {
         } else {
             Ok(input_variables)
         }
-    }
-
-    fn headers(&self, default_headers: &HeaderMap<HeaderValue>) -> HeaderMap<HeaderValue> {
-        default_headers.clone()
     }
 }
 
@@ -7072,13 +7067,10 @@ mod tests {
     }
 
     mod saved_headers {
-        use std::str::FromStr as _;
-
         use apollo_mcp_registry::platform_api::operation_collections::collection_poller::OperationData;
-        use http::{HeaderMap, HeaderName, HeaderValue, header::AUTHORIZATION};
         use tracing_test::traced_test;
 
-        use crate::{graphql::Executable as _, operations::RawOperation};
+        use crate::operations::RawOperation;
 
         use super::SCHEMA;
 
@@ -7097,18 +7089,6 @@ mod tests {
             }
         }
 
-        fn header_map(pairs: &[(&str, &str)]) -> HeaderMap<HeaderValue> {
-            pairs
-                .iter()
-                .map(|(name, value)| {
-                    (
-                        HeaderName::from_str(name).unwrap(),
-                        HeaderValue::from_str(value).unwrap(),
-                    )
-                })
-                .collect()
-        }
-
         fn load(data: &OperationData) -> super::Operation {
             RawOperation::try_from(data)
                 .unwrap()
@@ -7125,36 +7105,6 @@ mod tests {
                 )
                 .unwrap()
                 .unwrap()
-        }
-
-        #[test]
-        fn saved_headers_do_not_replace_server_headers() {
-            let operation = load(&entry(
-                "query QueryName { id }",
-                &[("authorization", "Bearer saved"), ("x-team", "saved")],
-            ));
-            let server = header_map(&[("authorization", "Bearer server"), ("x-team", "server")]);
-
-            let sent = operation.headers(&server);
-
-            assert_eq!(sent, server);
-        }
-
-        #[test]
-        fn saved_headers_are_not_sent_when_server_sets_none() {
-            let operation = load(&entry(
-                "query QueryName { id }",
-                &[
-                    ("authorization", "Bearer saved"),
-                    ("cookie", "session=saved"),
-                    ("x-api-key", "saved"),
-                ],
-            ));
-
-            let sent = operation.headers(&HeaderMap::new());
-
-            assert!(sent.is_empty());
-            assert!(sent.get(AUTHORIZATION).is_none());
         }
 
         #[test]

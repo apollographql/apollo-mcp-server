@@ -7,7 +7,7 @@ use crate::generated::telemetry::{TelemetryAttribute, TelemetryMetric};
 use crate::meter;
 use crate::operations::private_fields::{PrivateFieldTree, filter_private_fields};
 use opentelemetry::KeyValue;
-use reqwest::header::{HeaderMap, HeaderValue};
+use reqwest::header::HeaderMap;
 use reqwest_middleware::{ClientBuilder, ClientWithMiddleware, Extension};
 use reqwest_tracing::{OtelName, TracingMiddleware};
 use rmcp::model::{CallToolResult, ContentBlock, MetaObject};
@@ -50,9 +50,6 @@ pub trait Executable {
 
     /// Get the variables to execute the operation with
     fn variables(&self, input: Value) -> Result<Value, ValidationError>;
-
-    /// Get the headers to execute the operation with
-    fn headers(&self, default_headers: &HeaderMap<HeaderValue>) -> HeaderMap<HeaderValue>;
 
     /// Execute as a GraphQL operation using the endpoint and headers
     #[tracing::instrument(skip(self, request), fields(apollo.mcp.graphql_query = tracing::field::Empty, apollo.mcp.graphql_response = tracing::field::Empty))]
@@ -100,7 +97,7 @@ pub trait Executable {
 
         let response = match GRAPHQL_CLIENT
             .post(request.endpoint.as_str())
-            .headers(self.headers(request.headers))
+            .headers(request.headers.clone())
             .body(Value::Object(request_body).to_string())
             .send()
             .await
@@ -180,7 +177,7 @@ mod test {
     use crate::generated::telemetry::TelemetryMetric;
     use crate::graphql::{Executable, OperationDetails, Request, ValidationError};
     use crate::operations::private_fields::process_private_directives;
-    use http::{HeaderMap, HeaderValue};
+    use http::HeaderMap;
     use opentelemetry::global;
     use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData};
     use opentelemetry_sdk::metrics::{
@@ -244,10 +241,6 @@ mod test {
                 _ => panic!("Expected a JSON object, but received a different type"),
             };
             Ok(Value::from(json_map))
-        }
-
-        fn headers(&self, _default_headers: &HeaderMap<HeaderValue>) -> HeaderMap<HeaderValue> {
-            HeaderMap::new()
         }
     }
 
@@ -605,9 +598,6 @@ mod test {
             }
             fn variables(&self, _input: Value) -> Result<Value, ValidationError> {
                 Ok(json!({}))
-            }
-            fn headers(&self, _: &HeaderMap<HeaderValue>) -> HeaderMap<HeaderValue> {
-                HeaderMap::new()
             }
         }
 

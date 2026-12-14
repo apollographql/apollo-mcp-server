@@ -6,7 +6,6 @@ use crate::{
     schema_from_type,
 };
 use apollo_compiler::ast::OperationType;
-use reqwest::header::{HeaderMap, HeaderValue};
 use rmcp::model::{Tool, ToolAnnotations};
 use rmcp::schemars::JsonSchema;
 use rmcp::serde_json::Value;
@@ -175,10 +174,6 @@ impl graphql::Executable for Execute {
                 "Variables must be a JSON object or string".into(),
             )),
         }
-    }
-
-    fn headers(&self, default_headers: &HeaderMap<HeaderValue>) -> HeaderMap<HeaderValue> {
-        default_headers.clone()
     }
 }
 
