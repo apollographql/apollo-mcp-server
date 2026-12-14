@@ -1,5 +1,5 @@
 # stdio transport — use when the MCP server is invoked as a subprocess by the
-# MCP client (e.g. Claude Desktop, VS Code, Cursor).
+# MCP client (e.g. Claude Desktop, VS Code, Grok Build (Cursor)).
 # Communication happens over stdin/stdout; no HTTP port is opened.
 endpoint: https://the-space-devs-router.up.railway.app/
 instructions: |
