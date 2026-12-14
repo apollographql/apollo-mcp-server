@@ -14,4 +14,4 @@ headers:
   x-tenant: acme
 ```
 
-When `transport.auth` is configured, the client's validated token replaces a static `Authorization` header. To send a different header for each operation, set it in an `on_execute_graphql_operation` hook.
+When `transport.auth` passes the client's validated token through, that token replaces a static `Authorization` header. To send a different header for each operation, set it in an `on_execute_graphql_operation` hook.
