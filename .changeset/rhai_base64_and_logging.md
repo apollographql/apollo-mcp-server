@@ -10,8 +10,16 @@ Scripts can also log at a chosen level with `log_error`, `log_warn`, `log_info`,
 
 ```rhai
 fn on_execute_graphql_operation(ctx) {
-    let token = ctx.incoming_request.headers["authorization"].sub_string(7);
-    let claims = JSON::parse(Base64::decode(token.split(".")[1], Base64::URL_SAFE_NO_PAD));
-    log_debug(`request from ${claims.sub}`);
+    let segments = ctx.incoming_request.headers["authorization"].split(".");
+    if segments.len() != 3 {
+        return;
+    }
+    try {
+        let payload = Base64::decode(segments[1], Base64::URL_SAFE_NO_PAD);
+        let claims = JSON::parse(payload);
+        log_debug(`request from ${claims.sub}`);
+    } catch (err) {
+        log_warn(`unreadable token payload: ${err}`);
+    }
 }
 ```
