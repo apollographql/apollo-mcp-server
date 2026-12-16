@@ -29,6 +29,7 @@ use crate::trusted_proxies::TrustedProxies;
 mod endpoint_path;
 pub(crate) mod states;
 
+pub use crate::introspection::tools::search::SearchLimits;
 pub use endpoint_path::{EndpointPath, EndpointPathError};
 
 pub use states::telemetry::w3c_text_map_propagator;
@@ -81,6 +82,7 @@ pub struct Server {
     required_scopes: HashMap<String, OperationRequiredScopes>,
     search_leaf_depth: usize,
     index_memory_bytes: usize,
+    search_limits: SearchLimits,
     health_check: HealthCheckConfig,
     cors: CorsConfig,
     server_info: ServerInfoConfig,
@@ -198,6 +200,7 @@ impl Server {
         #[builder(into)] required_scopes: OperationScopeRequirements,
         search_leaf_depth: usize,
         index_memory_bytes: usize,
+        #[builder(default)] search_limits: SearchLimits,
         health_check: HealthCheckConfig,
         cors: CorsConfig,
         server_info: ServerInfoConfig,
@@ -249,6 +252,7 @@ impl Server {
             required_scopes: required_scopes.into_inner(),
             search_leaf_depth,
             index_memory_bytes,
+            search_limits,
             health_check,
             cors,
             server_info,

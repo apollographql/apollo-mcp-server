@@ -1,0 +1,54 @@
+type Query {
+  post(id: ID!): Post
+  posts: [Post!]!
+  feed: [Post!]!
+  pinnedPost: Post
+  moderationQueue: [Post!]!
+  moderationStatuses: [PostModerationStatus!]!
+  viewer: Viewer
+}
+
+type Viewer {
+  drafts: [Post!]!
+  flaggedPosts: [Post!]!
+  lastModerationStatus: PostModerationStatus
+}
+
+"A post, which moderators can approve, reject or flag during post moderation"
+type Post {
+  id: ID!
+  title: String!
+  body: String!
+  moderationStatus: PostModerationStatus!
+  moderationNote: String
+  moderatedBy: Moderator
+  relatedPosts: [Post!]!
+}
+
+"The status of a post in moderation"
+enum PostModerationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  FLAGGED
+}
+
+type Moderator {
+  id: ID!
+  name: String!
+}
+
+type Mutation {
+  createPost(title: String!, body: String!): Post!
+  deletePost(id: ID!): Boolean!
+  moderatePost(input: ModeratePostInput!): ModeratePostPayload!
+}
+
+input ModeratePostInput {
+  postId: ID!
+  status: PostModerationStatus!
+}
+
+type ModeratePostPayload {
+  success: Boolean!
+}

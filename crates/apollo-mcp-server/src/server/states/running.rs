@@ -3533,6 +3533,7 @@ mod tests {
         use rstest::rstest;
 
         use crate::apps::app::{AppResource, AppResourceSource};
+        use crate::server::SearchLimits;
 
         use super::*;
 
@@ -4089,8 +4090,16 @@ mod tests {
             ));
             running.validate_tool = Some(Validate::new(schema.clone(), None));
             running.search_tool = Some(
-                Search::new(schema, false, 1, 15_000_000, false, None)
-                    .expect("search tool should index"),
+                Search::new(
+                    schema,
+                    false,
+                    1,
+                    15_000_000,
+                    false,
+                    None,
+                    SearchLimits::default(),
+                )
+                .expect("search tool should index"),
             );
             running.explorer_tool = Some(Explorer::new("mcp-example@mcp".to_string()));
             running

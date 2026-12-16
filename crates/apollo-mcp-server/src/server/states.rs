@@ -24,7 +24,7 @@ use crate::{
     server_info::{IconConfig, ServerInfoConfig},
 };
 
-use super::{ConfigReloader, Server, ServerEvent, Transport};
+use super::{ConfigReloader, SearchLimits, Server, ServerEvent, Transport};
 
 mod configuring;
 mod operations_configured;
@@ -90,6 +90,7 @@ struct Config {
     required_scopes: HashMap<String, OperationRequiredScopes>,
     search_leaf_depth: usize,
     index_memory_bytes: usize,
+    search_limits: SearchLimits,
     health_check: HealthCheckConfig,
     cors: CorsConfig,
     server_info: ServerInfoConfig,
@@ -152,6 +153,7 @@ impl StateMachine {
                 required_scopes: server.required_scopes,
                 search_leaf_depth: server.search_leaf_depth,
                 index_memory_bytes: server.index_memory_bytes,
+                search_limits: server.search_limits,
                 health_check: server.health_check,
                 cors: server.cors,
                 server_info: server.server_info,
@@ -595,7 +597,7 @@ mod tests {
     use crate::health::HealthCheckConfig;
     use crate::host_validation::HostValidationConfig;
     use crate::operations::{MutationMode, OperationSource, RawOperation};
-    use crate::server::{ConfigReloader, Server, Transport};
+    use crate::server::{ConfigReloader, SearchLimits, Server, Transport};
     use crate::server_info::ServerInfoConfig;
     use apollo_mcp_rhai::SharedRhaiEngine;
 
@@ -689,6 +691,7 @@ mod tests {
             required_scopes: HashMap::new(),
             search_leaf_depth: 5,
             index_memory_bytes: 1024 * 1024,
+            search_limits: SearchLimits::default(),
             health_check: HealthCheckConfig::default(),
             cors: CorsConfig::default(),
             server_info: ServerInfoConfig::default(),

@@ -20,15 +20,45 @@ enum ContentStatus {
 
 type User implements Node {
   role: UserRole!
+  profile: UserProfile
+  preferences: UserPreferences!
+}
+
+type UserProfile {
+  firstName: String
+  lastName: String
+  bio: String
+  avatar: Media
+  socialLinks: [SocialLink!]!
+  location: Location
 }
 
 type Post implements Node & Content {
-  author: User!
+  comments: [Comment!]!
+}
+
+type Comment implements Node {
+  reactions: [Reaction!]!
+}
+
+type Reaction {
+  id: ID!
+  type: String!
+  user: User!
+  comment: Comment!
+  createdAt: DateTime!
+}
+
+type UserPreferences {
+  theme: String!
+  oldTheme: String @deprecated
+  language: String!
+  notifications: NotificationPreferences!
+  privacy: PrivacySettings!
 }
 
 type Query {
   user(id: ID!): User
-  postsOld(filter: [ID!]): [Post!]! @deprecated(reason: "Use posts instead")
   posts(filter: PostFilter): [Post!]!
 }
 
