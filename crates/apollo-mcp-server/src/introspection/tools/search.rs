@@ -310,14 +310,8 @@ mod tests {
         insta::assert_snapshot!(content_to_snapshot(result));
     }
 
-    #[rstest]
-    #[tokio::test]
-    async fn search_returns_at_most_max_results_paths(schema: Valid<Schema>) {
-        let limits = SearchLimits {
-            max_results: NonZeroUsize::MIN,
-            ..SearchLimits::default()
-        };
-        let search = Search::new(
+    fn search_with_limits(schema: Valid<Schema>, limits: SearchLimits) -> Search {
+        Search::new(
             Arc::new(RwLock::new(schema)),
             false,
             1,
@@ -326,7 +320,39 @@ mod tests {
             None,
             limits,
         )
-        .expect("Failed to create search tool");
+        .expect("Failed to create search tool")
+    }
+
+    #[rstest]
+    fn index_options_raise_max_type_matches_to_max_results(schema: Valid<Schema>) {
+        let limits = SearchLimits {
+            max_results: NonZeroUsize::new(20).unwrap(),
+            ..SearchLimits::default()
+        };
+        let search = search_with_limits(schema, limits);
+
+        assert_eq!(search.index_options().max_type_matches, 20);
+    }
+
+    #[rstest]
+    fn index_options_use_max_paths_per_type(schema: Valid<Schema>) {
+        let limits = SearchLimits {
+            max_paths_per_type: NonZeroUsize::new(7).unwrap(),
+            ..SearchLimits::default()
+        };
+        let search = search_with_limits(schema, limits);
+
+        assert_eq!(search.index_options().max_paths_per_type, 7);
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn search_returns_at_most_max_results_paths(schema: Valid<Schema>) {
+        let limits = SearchLimits {
+            max_results: NonZeroUsize::MIN,
+            ..SearchLimits::default()
+        };
+        let search = search_with_limits(schema, limits);
 
         let result = search
             .execute(Input {

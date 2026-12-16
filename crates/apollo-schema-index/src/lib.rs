@@ -42,7 +42,7 @@ use tantivy::query::{BooleanQuery, Query, TermQuery};
 use tantivy::schema::{Field, IndexRecordOption, TextFieldIndexing, TextOptions, Value};
 use tantivy::tokenizer::{Language, LowerCaser, SimpleTokenizer, Stemmer, TextAnalyzer};
 use tantivy::{
-    Index, TantivyDocument, Term,
+    DocAddress, Index, TantivyDocument, Term,
     schema::{STORED, Schema as TantivySchema},
 };
 use tracing::{Level, debug, error, info, warn};
@@ -176,6 +176,7 @@ pub struct SchemaIndex {
     fields_field: Field,
     referencing_types_field: Field,
     referencing_fields_field: Field,
+    root_type_names: HashSet<String>,
 }
 
 impl SchemaIndex {
@@ -266,6 +267,23 @@ impl SchemaIndex {
             }
         }
 
+        // Map each type to the names of the fields returning it, lowercased. This reads the
+        // schema rather than the traversal, which skips fields that lead back up a path.
+        let mut returning_fields: HashMap<&str, HashSet<String>> = HashMap::default();
+        for type_name in type_references.keys() {
+            let fields = match schema.types.get(type_name.as_str()) {
+                Some(ExtendedType::Object(obj)) => &obj.fields,
+                Some(ExtendedType::Interface(interface)) => &interface.fields,
+                _ => continue,
+            };
+            for (field_name, field) in fields {
+                returning_fields
+                    .entry(field.ty.inner_named_type().as_str())
+                    .or_default()
+                    .insert(field_name.to_lowercase());
+            }
+        }
+
         if tracing::enabled!(Level::DEBUG) {
             for (type_name, references) in &type_references {
                 debug!("Type '{}' is referenced by: {:?}", type_name, references);
@@ -299,9 +317,13 @@ impl SchemaIndex {
 
             for ref_type in references {
                 doc.add_text(referencing_types_field, ref_type);
-                if let Some(field_name) = ref_type.split('#').nth(1) {
-                    doc.add_text(referencing_fields_field, field_name.to_lowercase());
-                }
+            }
+            for field_name in returning_fields
+                .get(extended_type.name().as_str())
+                .into_iter()
+                .flatten()
+            {
+                doc.add_text(referencing_fields_field, field_name);
             }
             let fields = match extended_type {
                 ExtendedType::Object(obj) => obj
@@ -383,6 +405,11 @@ impl SchemaIndex {
             fields_field,
             referencing_types_field,
             referencing_fields_field,
+            root_type_names: root_types
+                .iter()
+                .filter_map(|root_type| schema.root_operation(root_type.into()))
+                .map(ToString::to_string)
+                .collect(),
         })
     }
 
@@ -431,10 +458,7 @@ impl SchemaIndex {
                     name: type_name.to_string(),
                     relevance: Relevance {
                         pinned: pinned_docs.contains(&doc_address),
-                        coverage: term_docs
-                            .iter()
-                            .filter(|docs| docs.contains(&doc_address))
-                            .count(),
+                        coverage: self.coverage(type_name, doc_address, &term_docs),
                     },
                     score,
                 });
@@ -584,6 +608,23 @@ impl SchemaIndex {
                 Scored::new(scored_path.inner, boosted_score)
             })
             .collect()
+    }
+
+    /// Count the terms a type matches. A root type lists every root field, so it matches most
+    /// terms, but its bare path leads to no specific type, so it counts none.
+    fn coverage(
+        &self,
+        type_name: &str,
+        doc_address: DocAddress,
+        term_docs: &[HashSet<DocAddress>],
+    ) -> usize {
+        if self.root_type_names.contains(type_name) {
+            return 0;
+        }
+        term_docs
+            .iter()
+            .filter(|docs| docs.contains(&doc_address))
+            .count()
     }
 
     /// Create the query used to search for a given set of terms.
@@ -897,12 +938,12 @@ mod tests {
         // don't push the moderatePost mutation out of the top five
         assert_snapshot!(
             top_paths(&moderation_index, &["post", "moderation"], 5).join("\n"),
-            @r"
+            @"
         Query -> feed -> Post
         Query -> moderationStatuses -> PostModerationStatus
         Mutation -> moderatePost(ModeratePostInput) -> ModeratePostPayload
-        Mutation
         Query -> viewer -> Viewer
+        Query -> moderationQueue -> Post -> moderationStatus -> PostModerationStatus
         "
         );
     }
@@ -925,24 +966,49 @@ mod tests {
         // Moderator matches "moderate" but not "post", so it ranks after Viewer, which matches
         // both terms with a lower score
         let paths = top_paths(&moderation_index, &["moderate", "post"], usize::MAX);
-        let first_moderator = paths
+        let last_viewer = paths.iter().rposition(|path| path.ends_with("-> Viewer"));
+        let first_moderator = paths.iter().position(|path| path.ends_with("-> Moderator"));
+        assert!(
+            last_viewer < first_moderator,
+            "Expected the Viewer paths before the Moderator paths.\nFound paths:\n{}",
+            paths.join("\n")
+        );
+    }
+
+    #[rstest]
+    fn search_ranks_bare_root_paths_last(moderation_index: SchemaIndex) {
+        // Query and Mutation list fields named after both terms, but their bare paths lead to no
+        // specific type
+        let paths = top_paths(&moderation_index, &["post", "moderation"], usize::MAX);
+        let first_root = paths
             .iter()
-            .position(|path| path.ends_with("-> Moderator"))
-            .unwrap();
+            .position(|path| !path.contains("->"))
+            .unwrap_or(paths.len());
         assert!(
-            paths[..first_moderator]
-                .iter()
-                .any(|path| path.ends_with("-> Viewer")),
-            "Expected the paths matching both terms first.\nFound paths:\n{}",
+            paths[first_root..].iter().all(|path| !path.contains("->")),
+            "Expected only bare root paths after the first one.\nFound paths:\n{}",
             paths.join("\n")
         );
-        assert!(
-            paths[first_moderator..]
-                .iter()
-                .all(|path| path.ends_with("-> Moderator")),
-            "Expected only Moderator paths after the first one.\nFound paths:\n{}",
-            paths.join("\n")
-        );
+    }
+
+    #[rstest]
+    fn search_pins_types_returned_by_a_field_leading_back_up_a_path(moderation_index: SchemaIndex) {
+        // Post.relatedPosts returns Post, so every path through it has a cycle
+        let searcher = moderation_index.inner.reader().unwrap().searcher();
+        let pinned: Vec<String> = searcher
+            .search(
+                &moderation_index.field_name_query(&["relatedPosts".to_string()]),
+                &DocSetCollector,
+            )
+            .unwrap()
+            .into_iter()
+            .map(|doc_address| {
+                let doc: TantivyDocument = searcher.doc(doc_address).unwrap();
+                let name = doc.get_first(moderation_index.raw_type_name_field);
+                name.and_then(|value| value.as_str()).unwrap().to_string()
+            })
+            .collect();
+        assert_eq!(pinned, ["Post"]);
     }
 
     #[rstest]

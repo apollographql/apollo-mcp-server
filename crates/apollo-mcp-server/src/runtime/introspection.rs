@@ -62,8 +62,7 @@ pub struct SearchConfig {
     /// Defaults to 1.)
     pub leaf_depth: usize,
 
-    /// The maximum number of paths to matching types in the search results. Each matching type
-    /// gets one path before any type gets a second one. Defaults to 5.
+    /// The maximum number of paths to matching types in the search results. Defaults to 5.
     pub max_results: NonZeroUsize,
 
     /// The maximum number of paths to each matching type in the search results. Defaults to 3.
