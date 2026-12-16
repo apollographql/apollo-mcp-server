@@ -22,7 +22,8 @@
 //! Types that match more of the search terms rank above types that match fewer, whatever their
 //! scores, and the best path to each type ranks above the second best path to any type. A type
 //! returned by a field named exactly like a search term, such as `ModeratePostPayload` for
-//! `moderatePost`, is pinned: its best path ranks first.
+//! `moderatePost`, is pinned: its best path ranks first. Root types rank last, since their bare
+//! paths lead to no specific type.
 
 use crate::path::PathNode;
 use apollo_compiler::ast::{NamedType, OperationType as AstOperationType};
@@ -42,7 +43,7 @@ use tantivy::query::{BooleanQuery, Query, TermQuery};
 use tantivy::schema::{Field, IndexRecordOption, TextFieldIndexing, TextOptions, Value};
 use tantivy::tokenizer::{Language, LowerCaser, SimpleTokenizer, Stemmer, TextAnalyzer};
 use tantivy::{
-    DocAddress, Index, TantivyDocument, Term,
+    Index, TantivyDocument, Term,
     schema::{STORED, Schema as TantivySchema},
 };
 use tracing::{Level, debug, error, info, warn};
@@ -58,6 +59,9 @@ pub const FIELDS_FIELD: &str = "fields";
 pub const RAW_TYPE_NAME_FIELD: &str = "raw_type_name";
 pub const REFERENCING_TYPES_FIELD: &str = "referencing_types";
 pub const REFERENCING_FIELDS_FIELD: &str = "referencing_fields";
+
+/// The number of matching types each search considers, most relevant first
+const MAX_CANDIDATES: usize = 100;
 
 /// Types of operations to be included in the schema index. Unlike the AST types, these types can
 /// be included in an [`EnumSet`].
@@ -417,7 +421,7 @@ impl SchemaIndex {
     ///
     /// Paths are returned best first. The best path to each pinned type comes first. The rest
     /// are ordered by the number of terms their type matches, then so that each type's best path
-    /// comes before any type's second best path, then by score.
+    /// comes before any type's second best path, then by score. Bare root types come last.
     pub fn search<I>(
         &self,
         terms: I,
@@ -432,10 +436,15 @@ impl SchemaIndex {
         let query = self.query(&terms);
         debug!("Index query: {:?}", query);
 
-        // Get the top GraphQL schema types matching the search terms
-        let top_docs = searcher.search(&query, &TopDocs::with_limit(100).order_by_score())?;
+        // Score every GraphQL schema type matching the search terms, so that ranking by relevance
+        // also sees the types with low scores
+        let match_limit = usize::try_from(searcher.num_docs()).map_or(MAX_CANDIDATES, |n| n.max(1));
+        let scored_docs =
+            searcher.search(&query, &TopDocs::with_limit(match_limit).order_by_score())?;
 
-        // The types returned by a field named like a term, and the types matching each term
+        // The root types, the types returned by a field named like a term, and the types matching
+        // each term
+        let root_docs = searcher.search(&self.root_type_query(), &DocSetCollector)?;
         let pinned_docs = searcher.search(&self.field_name_query(&terms), &DocSetCollector)?;
         let term_docs = terms
             .iter()
@@ -443,8 +452,25 @@ impl SchemaIndex {
             .map(|term_query| searcher.search(&term_query, &DocSetCollector))
             .collect::<Result<Vec<_>, _>>()?;
 
-        let mut matches: Vec<TypeMatch> = Vec::with_capacity(top_docs.len());
-        for (score, doc_address) in top_docs {
+        // The sort is stable, so types that tie keep their score order
+        let candidates = scored_docs
+            .into_iter()
+            .map(|(score, doc_address)| {
+                let relevance = Relevance {
+                    specific: !root_docs.contains(&doc_address),
+                    pinned: pinned_docs.contains(&doc_address),
+                    coverage: term_docs
+                        .iter()
+                        .filter(|docs| docs.contains(&doc_address))
+                        .count(),
+                };
+                (relevance, score, doc_address)
+            })
+            .sorted_by_key(|(relevance, _, _)| Reverse(*relevance))
+            .take(MAX_CANDIDATES);
+
+        let mut matches: Vec<TypeMatch> = Vec::with_capacity(MAX_CANDIDATES);
+        for (relevance, score, doc_address) in candidates {
             let doc: TantivyDocument = searcher.doc(doc_address)?;
             if let Some(type_name) = doc
                 .get_first(self.raw_type_name_field)
@@ -456,10 +482,7 @@ impl SchemaIndex {
                 );
                 matches.push(TypeMatch {
                     name: type_name.to_string(),
-                    relevance: Relevance {
-                        pinned: pinned_docs.contains(&doc_address),
-                        coverage: self.coverage(type_name, doc_address, &term_docs),
-                    },
+                    relevance,
                     score,
                 });
             } else {
@@ -467,8 +490,6 @@ impl SchemaIndex {
                 error!("Doc address {doc_address:?} missing raw type name field");
             }
         }
-        // The sort is stable, so types that tie keep their score order
-        matches.sort_by_key(|type_match| Reverse(type_match.relevance));
         let scores: HashMap<&str, f32> = matches
             .iter()
             .map(|type_match| (type_match.name.as_str(), type_match.score))
@@ -610,21 +631,17 @@ impl SchemaIndex {
             .collect()
     }
 
-    /// Count the terms a type matches. A root type lists every root field, so it matches most
-    /// terms, but its bare path leads to no specific type, so it counts none.
-    fn coverage(
-        &self,
-        type_name: &str,
-        doc_address: DocAddress,
-        term_docs: &[HashSet<DocAddress>],
-    ) -> usize {
-        if self.root_type_names.contains(type_name) {
-            return 0;
-        }
-        term_docs
-            .iter()
-            .filter(|docs| docs.contains(&doc_address))
-            .count()
+    /// Create a query matching the root operation types.
+    fn root_type_query(&self) -> BooleanQuery {
+        BooleanQuery::union(
+            self.root_type_names
+                .iter()
+                .map(|name| {
+                    let term = Term::from_field_text(self.raw_type_name_field, name);
+                    Box::new(TermQuery::new(term, IndexRecordOption::Basic)) as Box<dyn Query>
+                })
+                .collect(),
+        )
     }
 
     /// Create the query used to search for a given set of terms.
@@ -703,10 +720,14 @@ struct TypeMatch {
     score: f32,
 }
 
-/// How relevant a matching type is, apart from its score. Pinned types rank first, then types
-/// matching more terms.
+/// How relevant a matching type is, apart from its score. Root types rank last, pinned types
+/// first, then types matching more terms.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Relevance {
+    /// Whether the type isn't a root operation type. A root type lists every root field, so it
+    /// matches most terms, but its bare path leads to no specific type.
+    specific: bool,
+
     /// Whether a field returning the type is named like one of the terms
     pinned: bool,
 
@@ -723,6 +744,7 @@ fn rank_paths(
     let mut path_counts: HashMap<usize, usize> = HashMap::new();
     let key = |relevance: Relevance, rank: usize| {
         (
+            relevance.specific,
             relevance.pinned && rank == 0,
             relevance.coverage,
             Reverse(rank),
@@ -988,6 +1010,45 @@ mod tests {
             paths[first_root..].iter().all(|path| !path.contains("->")),
             "Expected only bare root paths after the first one.\nFound paths:\n{}",
             paths.join("\n")
+        );
+    }
+
+    fn index_for(sdl: &str) -> SchemaIndex {
+        let schema = Schema::parse_and_validate(sdl, "schema.graphql").unwrap();
+        SchemaIndex::new(&schema, OperationType::Query.into(), 15_000_000).unwrap()
+    }
+
+    #[test]
+    fn search_ranks_bare_root_paths_after_second_paths() {
+        // Neither type matches the whole term, so both match no terms
+        let index =
+            index_for("type Query { first: Alpha second: Alpha } type Alpha { alpha: String }");
+        let paths = top_paths(&index, &["alphaBeta"], usize::MAX);
+        assert_eq!(paths.last().map(String::as_str), Some("Query"));
+    }
+
+    #[test]
+    fn search_ranks_types_matching_every_term_even_with_the_lowest_score() {
+        // Hundreds of short descriptions match one term each and score higher than the one long
+        // description matching both
+        let mut sdl = String::from("type Query { both: Both");
+        for i in 0..MAX_CANDIDATES {
+            sdl.push_str(&format!(" a{i}: A{i} b{i}: B{i}"));
+        }
+        sdl.push_str(" }\n");
+        for i in 0..MAX_CANDIDATES {
+            sdl.push_str(&format!(
+                "\"\"\"alpha\"\"\" type A{i} {{ id: ID }}\n\"\"\"beta\"\"\" type B{i} {{ id: ID }}\n"
+            ));
+        }
+        sdl.push_str(&format!(
+            "\"\"\"alpha beta {}\"\"\" type Both {{ id: ID }}\n",
+            "filler ".repeat(1000)
+        ));
+        let index = index_for(&sdl);
+        assert_eq!(
+            top_paths(&index, &["alpha", "beta"], 1),
+            ["Query -> both -> Both"]
         );
     }
 
