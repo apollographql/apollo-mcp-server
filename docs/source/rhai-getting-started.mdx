@@ -57,13 +57,16 @@ For a full list of available hooks and their context objects, see [Lifecycle Hoo
 
 ## Logging
 
-Rhai's built-in `print` and `debug` statements write to the server's log output. Use them to debug your scripts:
+Rhai's built-in `print` and `debug` statements write to the server's log output at the `info` level. To choose the level, use `log_error`, `log_warn`, `log_info`, `log_debug`, or `log_trace`:
 
 ```rhai
 fn on_execute_graphql_operation(ctx) {
     print("Outgoing request to: " + ctx.endpoint);
+    log_debug("Tool: " + ctx.tool_name);
 }
 ```
+
+For details, go to [Logging](/apollo-mcp-server/rhai-functions#logging) in the functions reference.
 
 ## Global variables
 

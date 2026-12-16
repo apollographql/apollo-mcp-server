@@ -55,6 +55,44 @@ let json_string = JSON::stringify(obj);
 print(json_string);  // {"count":42,"status":"ok"}
 ```
 
+## Base64
+
+Encode and decode strings as Base64.
+
+| Function                          | Description                                                                                                                    | Example                                             |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------- |
+| `Base64::encode(input)`           | Returns the Base64 encoding of an input string, using the `STANDARD` alphabet.                                                 | `let encoded = Base64::encode("alice:secret");`     |
+| `Base64::encode(input, alphabet)` | Returns the Base64 encoding of an input string, using the given alphabet.                                                      | `Base64::encode(input, Base64::URL_SAFE_NO_PAD)`    |
+| `Base64::decode(input)`           | Decodes a Base64 string using the `STANDARD` alphabet. Throws if the input isn't valid Base64 or doesn't decode to UTF-8 text. | `let decoded = Base64::decode("YWxpY2U6c2VjcmV0");` |
+| `Base64::decode(input, alphabet)` | Decodes a Base64 string using the given alphabet. Throws if the input isn't valid Base64 or doesn't decode to UTF-8 text.      | `Base64::decode(segment, Base64::URL_SAFE_NO_PAD)`  |
+
+The `alphabet` argument is one of these constants, as defined in [RFC 4648](https://datatracker.ietf.org/doc/html/rfc4648):
+
+| Constant                  | Description                                                    |
+| ------------------------- | -------------------------------------------------------------- |
+| `Base64::STANDARD`        | Standard alphabet (`+` and `/`) with `=` padding. The default. |
+| `Base64::STANDARD_NO_PAD` | Standard alphabet without padding.                             |
+| `Base64::URL_SAFE`        | URL-safe alphabet (`-` and `_`) with `=` padding.              |
+| `Base64::URL_SAFE_NO_PAD` | URL-safe alphabet without padding, as used in JWTs.            |
+
+Decoding requires the input to match the alphabet exactly, including padding. For example, `Base64::decode` with the default alphabet throws on a JWT segment, which uses `URL_SAFE_NO_PAD`.
+
+```rhai
+fn on_execute_graphql_operation(ctx) {
+    let auth = ctx.incoming_request.headers["authorization"];
+
+    if auth.sub_string(0, 6).to_lower() == "basic " {
+        try {
+            let credentials = Base64::decode(auth.sub_string(6));
+            let username = credentials.split(":")[0];
+            log_info(`request from ${username}`);
+        } catch (err) {
+            log_warn(`malformed basic credentials: ${err}`);
+        }
+    }
+}
+```
+
 ## Sha256
 
 Compute SHA-256 cryptographic hashes.
@@ -67,6 +105,20 @@ Compute SHA-256 cryptographic hashes.
 let hash = Sha256::digest("hello");
 // hash = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
 ```
+
+## Logging
+
+Write messages to the server's log at a chosen level.
+
+| Function             | Description                          | Example                               |
+| -------------------- | ------------------------------------ | ------------------------------------- |
+| `log_error(message)` | Logs a message at the `error` level. | `log_error("token exchange failed");` |
+| `log_warn(message)`  | Logs a message at the `warn` level.  | `log_warn("token expires soon");`     |
+| `log_info(message)`  | Logs a message at the `info` level.  | `log_info("request received");`       |
+| `log_debug(message)` | Logs a message at the `debug` level. | `log_debug("headers checked");`       |
+| `log_trace(message)` | Logs a message at the `trace` level. | `log_trace("entered hook");`          |
+
+A message can be any value, not only a string. The server writes a message only when its level is at or above [`logging.level`](/apollo-mcp-server/config-file#logging), so `log_debug` and `log_trace` messages don't appear at the default `info` level. Rhai's built-in `print` statement logs at the `info` level.
 
 ## Regex
 

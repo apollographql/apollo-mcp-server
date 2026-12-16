@@ -2,10 +2,10 @@ use std::path::{Path, PathBuf};
 
 use rhai::module_resolvers::FileModuleResolver;
 use rhai::{AST, Array, Dynamic, Engine, EvalAltResult, FnPtr, FuncArgs, Map, Position, Scope};
-use tracing::info;
+use tracing::{debug, error, info, trace, warn};
 
 use crate::checkpoints::OnExecuteGraphqlOperationContext;
-use crate::functions::{Json, RhaiEnv, RhaiHttp, RhaiRegex, RhaiSha256};
+use crate::functions::{Json, RhaiBase64, RhaiEnv, RhaiHttp, RhaiRegex, RhaiSha256};
 use crate::types::{HttpResponse, Promise, RhaiErrorCode, RhaiHeaderMap, RhaiHttpParts};
 
 pub struct RhaiEngine {
@@ -48,9 +48,16 @@ impl RhaiEngine {
             (None, Position::NONE) => info!("{text}"),
             (None, pos) => info!("{pos:?} | {text}"),
         });
+
+        engine.register_fn("log_error", |message: Dynamic| error!("{message}"));
+        engine.register_fn("log_warn", |message: Dynamic| warn!("{message}"));
+        engine.register_fn("log_info", |message: Dynamic| info!("{message}"));
+        engine.register_fn("log_debug", |message: Dynamic| debug!("{message}"));
+        engine.register_fn("log_trace", |message: Dynamic| trace!("{message}"));
     }
 
     fn register_functions(engine: &mut Engine) {
+        RhaiBase64::register(engine);
         RhaiEnv::register(engine);
         RhaiSha256::register(engine);
         RhaiHttp::register(engine);
@@ -310,6 +317,111 @@ mod tests {
             result.unwrap().into_string().unwrap(),
             "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
         );
+    }
+
+    #[test]
+    fn should_access_registered_base64_functions() {
+        let engine = create_engine(
+            r#"fn encode_it() {
+                Base64::encode("hello")
+            }"#,
+        );
+
+        let result = engine
+            .execute_hook("encode_it", ())
+            .expect("Should not error");
+
+        assert_eq!(result.unwrap().into_string().unwrap(), "aGVsbG8=");
+    }
+
+    #[test]
+    #[tracing_test::traced_test]
+    fn log_error_should_log_at_error_level() {
+        let engine = create_engine(r#"fn run() { log_error("audit failed"); }"#);
+
+        engine.execute_hook("run", ()).expect("Should not error");
+
+        logs_assert(|lines: &[&str]| {
+            lines
+                .iter()
+                .any(|line| line.contains("ERROR") && line.contains("audit failed"))
+                .then_some(())
+                .ok_or_else(|| "expected a ERROR line with the message".to_string())
+        });
+    }
+
+    #[test]
+    #[tracing_test::traced_test]
+    fn log_warn_should_log_at_warn_level() {
+        let engine = create_engine(r#"fn run() { log_warn("token expiring"); }"#);
+
+        engine.execute_hook("run", ()).expect("Should not error");
+
+        logs_assert(|lines: &[&str]| {
+            lines
+                .iter()
+                .any(|line| line.contains("WARN") && line.contains("token expiring"))
+                .then_some(())
+                .ok_or_else(|| "expected a WARN line with the message".to_string())
+        });
+    }
+
+    #[test]
+    #[tracing_test::traced_test]
+    fn log_info_should_log_at_info_level() {
+        let engine = create_engine(r#"fn run() { log_info("request seen"); }"#);
+
+        engine.execute_hook("run", ()).expect("Should not error");
+
+        logs_assert(|lines: &[&str]| {
+            lines
+                .iter()
+                .any(|line| line.contains("INFO") && line.contains("request seen"))
+                .then_some(())
+                .ok_or_else(|| "expected a INFO line with the message".to_string())
+        });
+    }
+
+    #[test]
+    #[tracing_test::traced_test]
+    fn log_debug_should_log_at_debug_level() {
+        let engine = create_engine(r#"fn run() { log_debug("headers checked"); }"#);
+
+        engine.execute_hook("run", ()).expect("Should not error");
+
+        logs_assert(|lines: &[&str]| {
+            lines
+                .iter()
+                .any(|line| line.contains("DEBUG") && line.contains("headers checked"))
+                .then_some(())
+                .ok_or_else(|| "expected a DEBUG line with the message".to_string())
+        });
+    }
+
+    #[test]
+    #[tracing_test::traced_test]
+    fn log_trace_should_log_at_trace_level() {
+        let engine = create_engine(r#"fn run() { log_trace("entered hook"); }"#);
+
+        engine.execute_hook("run", ()).expect("Should not error");
+
+        logs_assert(|lines: &[&str]| {
+            lines
+                .iter()
+                .any(|line| line.contains("TRACE") && line.contains("entered hook"))
+                .then_some(())
+                .ok_or_else(|| "expected a TRACE line with the message".to_string())
+        });
+    }
+
+    #[test]
+    #[tracing_test::traced_test]
+    fn log_info_should_accept_non_string_values() {
+        let engine = create_engine("fn run() { log_info(42); }");
+
+        engine.execute_hook("run", ()).expect("Should not error");
+
+        assert!(logs_contain("42"));
     }
 
     #[test]
