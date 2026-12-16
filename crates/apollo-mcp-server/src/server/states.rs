@@ -27,6 +27,7 @@ use crate::{
 use super::{ConfigReloader, Server, ServerEvent, Transport};
 
 mod configuring;
+mod http_metrics;
 mod operations_configured;
 mod running;
 mod schema_configured;

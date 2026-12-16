@@ -1127,11 +1127,11 @@ mod http_server_metrics {
 
     /// The `http.server.*` metrics `docs/source/telemetry.mdx` documents.
     ///
-    /// Three of the four are experimental in the semantic conventions, so
-    /// `axum-otel-metrics` can rename them under a version bump. That already
-    /// happened once — `http.server.duration` became
+    /// Three of the four are experimental in the semantic conventions, so a
+    /// bump of `opentelemetry-semantic-conventions` can rename them. That
+    /// already happened once — `http.server.duration` became
     /// `http.server.request.duration` — and left the docs wrong until someone
-    /// read the crate. `documents_every_metric_the_server_emits` fails the
+    /// read the code. `documents_every_metric_the_server_emits` fails the
     /// build instead.
     const DOCUMENTED: [&str; 4] = [
         "http.server.request.duration",
@@ -1175,10 +1175,9 @@ mod http_server_metrics {
 
     #[tokio::test]
     async fn reach_the_provider_the_server_installs() {
-        // `axum-otel-metrics` takes its meter from `opentelemetry::global`. A
-        // build of that crate against a different major version of
-        // `opentelemetry` reads a different global, so the layer records into
-        // a no-op provider and nothing is exported.
+        // The HTTP metrics take their meter from `opentelemetry::global` when
+        // the router is built. A meter taken before the server installs its
+        // provider records into a no-op one, and nothing is exported.
         let names = exported_metric_names().await;
 
         assert!(

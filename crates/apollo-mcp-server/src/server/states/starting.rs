@@ -1,7 +1,6 @@
 use std::{collections::HashMap, net::SocketAddr, sync::Arc};
 
 use apollo_compiler::{Name, Schema, ast::OperationType, validation::Valid};
-use axum_otel_metrics::HttpMetricsLayerBuilder;
 use axum_tracing_opentelemetry::middleware::OtelInResponseLayer;
 use futures::future::try_join_all;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
@@ -12,6 +11,7 @@ use tokio_util::sync::CancellationToken;
 use tower_http::normalize_path::NormalizePath;
 use tracing::{debug, error, info};
 
+use crate::server::states::http_metrics::{HttpMetrics, record_http_metrics};
 use crate::server::states::telemetry::{expose_client_address, otel_context_middleware};
 use crate::{
     auth,
@@ -399,7 +399,12 @@ fn inherit_execute_entry<V: Clone>(
 /// so probes don't show up as service entry points.
 pub(super) fn with_telemetry_layers(router: axum::Router) -> axum::Router {
     router
-        .layer(HttpMetricsLayerBuilder::new().build())
+        .layer(axum::middleware::from_fn_with_state(
+            Arc::new(HttpMetrics::new(&opentelemetry::global::meter(env!(
+                "CARGO_PKG_NAME"
+            )))),
+            record_http_metrics,
+        ))
         // include trace context as header into the response
         .layer(OtelInResponseLayer)
         // start OpenTelemetry trace on incoming request
