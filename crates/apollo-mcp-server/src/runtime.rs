@@ -533,6 +533,8 @@ mod test {
                         enabled: false,
                         index_memory_bytes: 50000000,
                         leaf_depth: 1,
+                        max_results: 5,
+                        max_paths_per_type: 3,
                         minify: false,
                         hint: None,
                     },

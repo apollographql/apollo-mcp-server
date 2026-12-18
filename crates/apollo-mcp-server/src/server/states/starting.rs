@@ -142,6 +142,7 @@ impl Starting {
                 self.config.index_memory_bytes,
                 self.config.search_minify,
                 self.config.search_tool_hint.as_deref(),
+                self.config.search_limits,
             )?)
         } else {
             None
@@ -621,6 +622,7 @@ mod tests {
 
     use crate::health::HealthCheckConfig;
     use crate::host_validation::HostValidationConfig;
+    use crate::server::SearchLimits;
 
     use super::*;
 
@@ -669,6 +671,7 @@ mod tests {
             required_scopes: std::collections::HashMap::new(),
             search_leaf_depth: 5,
             index_memory_bytes: 1024 * 1024 * 1024,
+            search_limits: SearchLimits::default(),
             health_check,
             cors: Default::default(),
             server_info: Default::default(),
