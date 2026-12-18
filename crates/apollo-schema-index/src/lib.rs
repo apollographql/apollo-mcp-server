@@ -503,16 +503,19 @@ impl SchemaIndex {
 
             // Build up root paths by looking up referencing types
             let mut visited = HashSet::new();
+            let mut pinned_queue = VecDeque::new();
             let mut queue = VecDeque::new();
             let mut root_path_count = 0usize;
 
             // Start with the current type as a Path, which no root field pins yet
-            queue.push_back((
-                PathNode::new(NamedType::new_unchecked(&type_match.name)),
-                false,
-            ));
+            queue.push_back(PathNode::new(NamedType::new_unchecked(&type_match.name)));
 
-            while let Some((current_path, pinned)) = queue.pop_front() {
+            // Pinned paths go first, so the limit on paths per type can't drop them
+            while let Some((current_path, pinned)) = pinned_queue
+                .pop_front()
+                .map(|path| (path, true))
+                .or_else(|| queue.pop_front().map(|path| (path, false)))
+            {
                 if root_path_count >= options.max_paths_per_type {
                     break;
                 }
@@ -558,29 +561,28 @@ impl SchemaIndex {
                     // Continue traversing up to a root type. Only a field leading straight to the
                     // matching type can pin the paths through it.
                     let leads_to_match = current_path.len() == 1;
-                    let mut parents: Vec<(PathNode, bool)> = referencing_types
+                    for reference in referencing_types
                         .iter()
                         .filter(|reference| !visited.contains(*reference))
-                        .map(|reference| {
-                            let (type_name, field_name, field_args) = parse_reference(reference);
-                            let pinned = pinned
-                                || leads_to_match
-                                    && self.root_type_names.contains(type_name)
-                                    && field_name.as_ref().is_some_and(|field_name| {
-                                        root_field_names.contains(&field_name.to_lowercase())
-                                    });
-                            let parent = current_path.clone().add_parent(
-                                field_name,
-                                field_args,
-                                NamedType::new_unchecked(type_name),
-                            );
-                            (parent, pinned)
-                        })
-                        .collect();
-
-                    // Pinned paths go first, so the limit on paths per type can't drop them
-                    parents.sort_by_key(|(_, pinned)| !pinned);
-                    queue.extend(parents);
+                    {
+                        let (type_name, field_name, field_args) = parse_reference(reference);
+                        let pinned = pinned
+                            || leads_to_match
+                                && self.root_type_names.contains(type_name)
+                                && field_name.as_ref().is_some_and(|field_name| {
+                                    root_field_names.contains(&field_name.to_lowercase())
+                                });
+                        let parent = current_path.clone().add_parent(
+                            field_name,
+                            field_args,
+                            NamedType::new_unchecked(type_name),
+                        );
+                        if pinned {
+                            pinned_queue.push_back(parent);
+                        } else {
+                            queue.push_back(parent);
+                        }
+                    }
                 }
             }
         }
@@ -1093,6 +1095,12 @@ mod tests {
         "other",
         "Query -> other -> Mutation"
     )]
+    #[case::through_a_root_type_another_root_field_returns(
+        "type Query { other: Mutation first: Payload second: Payload third: Payload }
+        type Mutation { target: Payload } type Payload { id: ID }",
+        "target",
+        "Query -> other -> Mutation -> target -> Payload"
+    )]
     fn search_ranks_the_path_through_a_root_field_named_like_a_term_first(
         #[case] sdl: &str,
         #[case] term: &str,
@@ -1111,15 +1119,15 @@ mod tests {
             enum LaunchStatus { GO }
             enum AstronautStatus { ACTIVE }",
         );
-        let paths = top_paths(&index, &["launch", "status"], usize::MAX);
-        let last_launch = paths.iter().rposition(|path| path.ends_with("-> Launch"));
-        let first_astronaut_status = paths
-            .iter()
-            .position(|path| path.ends_with("-> AstronautStatus"));
-        assert!(
-            last_launch < first_astronaut_status,
-            "Expected the Launch paths before the AstronautStatus paths.\nFound paths:\n{}",
-            paths.join("\n")
+        assert_snapshot!(
+            top_paths(&index, &["launch", "status"], usize::MAX).join("\n"),
+            @"
+        Query -> launches -> Launch -> status -> LaunchStatus
+        Query -> launches -> Launch
+        Query -> astronauts -> Astronaut -> status -> AstronautStatus
+        Query -> astronauts -> Astronaut
+        Query
+        "
         );
     }
 
