@@ -24,6 +24,10 @@ use super::description::append_description_hint;
 /// The name of the tool to search a GraphQL schema.
 pub const SEARCH_TOOL_NAME: &str = "search";
 
+/// The most search terms one call can provide. Each term adds work to the search, which holds
+/// the read locks on the schema and the index.
+const MAX_TERMS: usize = 50;
+
 /// How many results the search tool returns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SearchLimits {
@@ -132,6 +136,11 @@ impl Search {
             return Ok(CallToolResult::error(vec![ContentBlock::text(
                 "Provide at least one search term",
             )]));
+        }
+        if input.terms.len() > MAX_TERMS {
+            return Ok(CallToolResult::error(vec![ContentBlock::text(format!(
+                "Provide at most {MAX_TERMS} search terms"
+            ))]));
         }
 
         // Taken before the index, so a schema update cannot swap the index between the two reads
@@ -542,6 +551,24 @@ mod tests {
         assert_eq!(
             result,
             CallToolResult::error(vec![ContentBlock::text("Provide at least one search term")])
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn search_with_too_many_terms_returns_error(schema: Valid<Schema>) {
+        let search = search_with_limits(schema, SearchLimits::default());
+
+        let result = search
+            .execute(Input {
+                terms: vec!["user".to_string(); MAX_TERMS + 1],
+            })
+            .await
+            .expect("Search execution failed");
+
+        assert_eq!(
+            result,
+            CallToolResult::error(vec![ContentBlock::text("Provide at most 50 search terms")])
         );
     }
 

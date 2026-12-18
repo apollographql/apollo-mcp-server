@@ -22,7 +22,6 @@ type Post {
   moderationStatus: PostModerationStatus!
   moderationNote: String
   moderatedBy: Moderator
-  relatedPosts: [Post!]!
 }
 
 "The status of a post in moderation"
