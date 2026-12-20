@@ -174,7 +174,7 @@ These fields are under the top-level `health_check` key. Learn more about [healt
 | `readiness`                   | `object`         |             | Readiness check configuration                                                      |
 | `readiness.allowed`           | `number`         | `100`       | Maximum number of rejections allowed in a sampling interval before marking unready |
 | `readiness.interval`          | `object`         |             | Readiness check interval configuration                                             |
-| `readiness.interval.sampling` | `duration`       | `"5s"`      | How often to check the rejection count                                             |
+| `readiness.interval.sampling` | `duration`       | `"5s"`      | How often the server checks the rejection count. If you set this to `0s`, the health check logs a warning and uses `5s`. |
 | `readiness.interval.unready`  | `duration`       | `"10s"`     | How long to wait before recovering from unready state (default: 2 \* sampling)     |
 
 <Note>
