@@ -176,6 +176,19 @@ fn nest_app_tool_result(
         let prefetch_full = take_full_result(prefetch_result);
         if let Some(ref restricted) = prefetch_result.structured_content {
             restricted_prefetch.insert(prefetch_id.clone(), restricted.clone());
+        } else if prefetch_result.is_error == Some(true) {
+            // Text-only errors (e.g. non-2xx HTTP responses) carry no structured
+            // content, so keep their message in GraphQL error shape for the UI.
+            let message = prefetch_result
+                .content
+                .iter()
+                .filter_map(|block| block.as_text().map(|text| text.text.as_str()))
+                .collect::<Vec<_>>()
+                .join("\n");
+            restricted_prefetch.insert(
+                prefetch_id.clone(),
+                json!({"errors": [{"message": message}]}),
+            );
         }
         if let Some(full) = prefetch_full {
             let prefetch_has_private = prefetch_result
@@ -1109,6 +1122,34 @@ mod tests {
             meta_sc.get("prefetch").unwrap().get("pf1").unwrap(),
             &full_prefetch
         );
+    }
+
+    #[test]
+    fn nest_app_tool_result_keeps_text_only_prefetch_error() {
+        let primary_data = json!({"data": {"fieldA": "a"}});
+
+        let mut result = CallToolResult::success(vec![]);
+        result.structured_content = Some(primary_data.clone());
+
+        let message = r#"GraphQL request failed with HTTP status 502 Bad Gateway: {"message":"upstream proxy timeout"}"#;
+        let prefetch_result = CallToolResult::error(vec![ContentBlock::text(message)]);
+
+        let nested = nest_app_tool_result(
+            result,
+            "MyTool",
+            vec![("pf1".into(), prefetch_result)],
+            None,
+        );
+
+        let sc = nested.structured_content.unwrap();
+        assert_eq!(sc.get("result").unwrap(), &primary_data);
+        assert_eq!(
+            sc.get("prefetch").unwrap().get("pf1").unwrap(),
+            &json!({"errors": [{"message": message}]})
+        );
+
+        let meta = nested.meta.unwrap();
+        assert!(meta.get("structuredContent").is_none());
     }
 
     #[test]
