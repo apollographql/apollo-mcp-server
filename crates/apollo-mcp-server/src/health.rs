@@ -167,10 +167,12 @@ impl HealthCheck {
                 let mut interval = tokio::time::interval_at(start, sampling_interval);
                 loop {
                     interval.tick().await;
-                    if my_rejected.load(Ordering::Relaxed) > allowed {
+                    // Take the count, so each sampling interval is judged on its own rejections
+                    if my_rejected.swap(0, Ordering::Relaxed) > allowed {
                         debug!("Health check readiness threshold exceeded, marking as unready");
                         my_ready.store(false, Ordering::SeqCst);
                         tokio::time::sleep(recovery_interval).await;
+                        // Rejections during the unready period don't count towards the next one
                         my_rejected.store(0, Ordering::Relaxed);
                         my_ready.store(true, Ordering::SeqCst);
                         debug!("Health check readiness restored");
@@ -315,6 +317,77 @@ mod tests {
         config.readiness.interval.sampling = Duration::from_millis(50);
         config.readiness.interval.unready = Some(Duration::from_millis(300));
         config
+    }
+
+    // `readiness.allowed` is a limit per sampling interval, so rejections spread thinly over
+    // many intervals must not add up to an unready server.
+    mod per_interval_limit {
+        use super::*;
+
+        #[tokio::test(start_paused = true)]
+        async fn stays_ready_when_each_interval_is_within_allowed() {
+            let health_check = HealthCheck::new(quick_sampling_config());
+
+            // Two rejections (the limit) in each of four consecutive sampling intervals (50ms).
+            // Each wait ends after one new sample and before the following tick.
+            for _ in 0..4 {
+                for _ in 0..2 {
+                    health_check.record_rejection();
+                }
+                sleep(Duration::from_millis(60)).await;
+
+                let (_, status) = health_check.get_health_state(Some("ready"));
+                assert_eq!(status, StatusCode::OK);
+            }
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn marks_unready_when_one_interval_exceeds_allowed() {
+            let health_check = HealthCheck::new(quick_sampling_config());
+
+            // Quiet intervals first, then one more rejection than allowed in a single interval
+            sleep(Duration::from_millis(120)).await;
+            for _ in 0..3 {
+                health_check.record_rejection();
+            }
+            sleep(Duration::from_millis(60)).await;
+
+            let (_, status) = health_check.get_health_state(Some("ready"));
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn discards_rejections_recorded_while_unready() {
+            let health_check = HealthCheck::new(quick_sampling_config());
+            let ready = || health_check.get_health_state(Some("ready")).1;
+
+            // Exceed the limit in the first interval: unready from 50ms until 350ms
+            for _ in 0..3 {
+                health_check.record_rejection();
+            }
+            sleep(Duration::from_millis(60)).await;
+            assert_eq!(ready(), StatusCode::SERVICE_UNAVAILABLE);
+
+            // More than allowed, but all during the unready period
+            for _ in 0..3 {
+                health_check.record_rejection();
+            }
+
+            // Ready again once the unready interval is over (360ms)
+            sleep(Duration::from_millis(300)).await;
+            assert_eq!(ready(), StatusCode::OK);
+
+            // The next sample (400ms) must not see the discarded rejections
+            sleep(Duration::from_millis(50)).await;
+            assert_eq!(ready(), StatusCode::OK);
+
+            // Sampling carries on, so a second outage is reported too
+            for _ in 0..3 {
+                health_check.record_rejection();
+            }
+            sleep(Duration::from_millis(50)).await;
+            assert_eq!(ready(), StatusCode::SERVICE_UNAVAILABLE);
+        }
     }
 
     mod sampler_lifetime {
