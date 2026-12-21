@@ -36,7 +36,7 @@ use heck::ToSnakeCase;
 use itertools::Itertools;
 use path::Scored;
 use std::cmp::Reverse;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::time::Instant;
 use tantivy::collector::{DocSetCollector, TopDocs};
 use tantivy::query::{BooleanQuery, Query, TermQuery};
@@ -430,17 +430,18 @@ impl SchemaIndex {
     where
         I: IntoIterator<Item = String>,
     {
-        // A repeated term counts once towards the number of terms a type matches. Two terms are
-        // the same if they name the same root field and have the same tokens.
-        let terms: Vec<String> = terms
-            .into_iter()
-            .unique_by(|term| (term.to_lowercase(), self.tokens(term)))
-            .collect();
-        let root_field_names: HashSet<String> =
-            terms.iter().map(|term| term.to_lowercase()).collect();
+        let mut term_groups = TermGroups::new();
+        for term in terms {
+            term_groups
+                .entry(self.tokens(&term))
+                .or_default()
+                .insert(term.to_lowercase());
+        }
+        let root_field_names: HashSet<&str> =
+            term_groups.values().flatten().map(String::as_str).collect();
         let searcher = self.inner.reader()?.searcher();
 
-        let query = self.query(&terms);
+        let query = self.query(&term_groups);
         debug!("Index query: {:?}", query);
 
         // Score every GraphQL schema type matching the search terms, so that ranking by relevance
@@ -452,10 +453,14 @@ impl SchemaIndex {
         // The root types, the types returned by a root field named like a term, and the number of
         // terms each type matches
         let root_docs = searcher.search(&self.root_type_query(), &DocSetCollector)?;
-        let pinned_docs = searcher.search(&self.root_field_query(&terms), &DocSetCollector)?;
+        let pinned_docs = searcher.search(
+            &self.root_field_query(term_groups.values().flatten()),
+            &DocSetCollector,
+        )?;
         let mut coverage: HashMap<DocAddress, usize> = HashMap::new();
-        for term in &terms {
-            for doc_address in searcher.search(&self.term_query(term), &DocSetCollector)? {
+        for (tokens, names) in &term_groups {
+            let term_query = self.term_query(tokens, names);
+            for doc_address in searcher.search(&term_query, &DocSetCollector)? {
                 *coverage.entry(doc_address).or_default() += 1;
             }
         }
@@ -574,7 +579,7 @@ impl SchemaIndex {
                             || leads_to_match
                                 && self.root_type_names.contains(type_name)
                                 && field_name.as_ref().is_some_and(|field_name| {
-                                    root_field_names.contains(&field_name.to_lowercase())
+                                    root_field_names.contains(field_name.to_lowercase().as_str())
                                 });
                         let parent = current_path.clone().add_parent(
                             field_name,
@@ -652,22 +657,22 @@ impl SchemaIndex {
     }
 
     /// Create the query used to search for a given set of terms.
-    fn query(&self, terms: &[String]) -> BooleanQuery {
-        let mut clauses: Vec<Box<dyn Query>> = terms
-            .iter()
-            .flat_map(|term| self.tokens(term))
-            .flat_map(|token| self.token_queries(&token))
+    fn query(&self, term_groups: &TermGroups) -> BooleanQuery {
+        let mut clauses: Vec<Box<dyn Query>> = term_groups
+            .keys()
+            .flatten()
+            .flat_map(|token| self.token_queries(token))
             .collect();
-        clauses.push(Box::new(self.root_field_query(terms)));
+        clauses.push(Box::new(
+            self.root_field_query(term_groups.values().flatten()),
+        ));
         BooleanQuery::union(clauses)
     }
 
-    /// Create a query matching the types that match the term: those with every token of the
-    /// term, and those returned by a root field named like it.
-    fn term_query(&self, term: &str) -> BooleanQuery {
-        let tokens = self.tokens(term);
-        let mut clauses: Vec<Box<dyn Query>> =
-            vec![Box::new(self.root_field_query(&[term.to_string()]))];
+    /// Create a query matching the types that match a term: those with every token of the term,
+    /// and those returned by a root field with one of its names.
+    fn term_query(&self, tokens: &[String], names: &BTreeSet<String>) -> BooleanQuery {
+        let mut clauses: Vec<Box<dyn Query>> = vec![Box::new(self.root_field_query(names))];
         if !tokens.is_empty() {
             clauses.push(Box::new(BooleanQuery::intersection(
                 tokens
@@ -681,14 +686,14 @@ impl SchemaIndex {
         BooleanQuery::union(clauses)
     }
 
-    /// Create a query matching the types returned by a root field named like one of the terms,
-    /// ignoring case.
-    fn root_field_query(&self, terms: &[String]) -> BooleanQuery {
+    /// Create a query matching the types returned by a root field with one of the lowercased
+    /// names.
+    fn root_field_query<'a>(&self, names: impl IntoIterator<Item = &'a String>) -> BooleanQuery {
         BooleanQuery::union(
-            terms
-                .iter()
-                .map(|term| {
-                    let term = Term::from_field_text(self.root_fields_field, &term.to_lowercase());
+            names
+                .into_iter()
+                .map(|name| {
+                    let term = Term::from_field_text(self.root_fields_field, name);
                     Box::new(TermQuery::new(term, IndexRecordOption::Basic)) as Box<dyn Query>
                 })
                 .collect(),
@@ -721,6 +726,11 @@ impl SchemaIndex {
         tokens
     }
 }
+
+/// The search terms as lowercased text, grouped by their tokens. Terms with the same tokens are
+/// one term, so a repeated term or another form of it counts once. Each still names its own root
+/// field.
+type TermGroups = BTreeMap<Vec<String>, BTreeSet<String>>;
 
 /// A schema type matching the search terms
 struct TypeMatch {
@@ -1153,6 +1163,8 @@ mod tests {
     #[rstest]
     #[case::same_text(["alpha", "alpha", "beta"])]
     #[case::different_case(["alpha", "ALPHA", "beta"])]
+    #[case::different_form(["alpha", "alphas", "beta"])]
+    #[case::surrounding_whitespace(["alpha", " alpha", "beta"])]
     fn search_counts_a_repeated_term_once(#[case] terms: [&str; 3]) {
         // Beta has the higher score, so Alpha comes first only if `alpha` counts twice
         let index = index_for(&format!(
