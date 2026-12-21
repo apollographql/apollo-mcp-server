@@ -14,6 +14,7 @@ use rmcp::serde_json::Value;
 use rmcp::{schemars, serde_json};
 use serde::Deserialize;
 use std::fmt::Debug;
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 use tokio::sync::RwLock;
 use tracing::debug;
@@ -23,8 +24,28 @@ use super::description::append_description_hint;
 /// The name of the tool to search a GraphQL schema.
 pub const SEARCH_TOOL_NAME: &str = "search";
 
-/// The maximum number of search results to consider.
-const MAX_SEARCH_RESULTS: usize = 5;
+/// The most search terms one call can provide. Each term adds work to the search, which holds
+/// the read locks on the schema and the index.
+const MAX_TERMS: usize = 50;
+
+/// How many results the search tool returns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SearchLimits {
+    /// The maximum number of paths to matching types in the results
+    pub max_results: NonZeroUsize,
+
+    /// The maximum number of paths to each matching type
+    pub max_paths_per_type: NonZeroUsize,
+}
+
+impl Default for SearchLimits {
+    fn default() -> Self {
+        Self {
+            max_results: NonZeroUsize::new(5).unwrap_or(NonZeroUsize::MIN),
+            max_paths_per_type: NonZeroUsize::new(3).unwrap_or(NonZeroUsize::MIN),
+        }
+    }
+}
 
 /// A tool to search a GraphQL schema.
 #[derive(Clone)]
@@ -35,6 +56,7 @@ pub struct Search {
     leaf_depth: usize,
     index_memory_bytes: usize,
     minify: bool,
+    limits: SearchLimits,
     pub tool: Tool,
 }
 
@@ -63,6 +85,7 @@ impl Search {
         index_memory_bytes: usize,
         minify: bool,
         description_hint: Option<&str>,
+        limits: SearchLimits,
     ) -> Result<Self, IndexingError> {
         let locked = &schema.try_read()?;
         let default_description = format!(
@@ -86,6 +109,7 @@ impl Search {
             leaf_depth,
             index_memory_bytes,
             minify,
+            limits,
             tool: super::titled(
                 Tool::new(SEARCH_TOOL_NAME, description, schema_from_type!(Input))
                     .annotate(super::schema_lookup_annotations()),
@@ -113,6 +137,11 @@ impl Search {
                 "Provide at least one search term",
             )]));
         }
+        if input.terms.len() > MAX_TERMS {
+            return Ok(CallToolResult::error(vec![ContentBlock::text(format!(
+                "Provide at most {MAX_TERMS} search terms"
+            ))]));
+        }
 
         // Taken before the index, so a schema update cannot swap the index between the two reads
         let schema = self.schema.read().await;
@@ -120,7 +149,7 @@ impl Search {
             .index
             .read()
             .await
-            .search(input.terms.clone(), Options::default())
+            .search(input.terms.clone(), self.index_options())
             .map_err(|e| {
                 McpError::new(
                     ErrorCode::INTERNAL_ERROR,
@@ -129,7 +158,7 @@ impl Search {
                 )
             })?;
 
-        root_paths.truncate(MAX_SEARCH_RESULTS);
+        root_paths.truncate(self.limits.max_results.get());
         debug!(
             "Root paths for search terms: {}\n{}",
             input.terms.join(", "),
@@ -209,6 +238,17 @@ impl Search {
 
         Ok(CallToolResult::success(content))
     }
+
+    /// The index options for the configured limits. The index considers at least as many
+    /// matching types as there are results, so each result can lead to a different type.
+    fn index_options(&self) -> Options {
+        let defaults = Options::default();
+        Options {
+            max_type_matches: defaults.max_type_matches.max(self.limits.max_results.get()),
+            max_paths_per_type: self.limits.max_paths_per_type.get(),
+            ..defaults
+        }
+    }
 }
 
 fn build_index(
@@ -227,6 +267,7 @@ fn build_index(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use insta::assert_snapshot;
     use rmcp::model::ContentBlock;
     use rstest::{fixture, rstest};
 
@@ -256,8 +297,16 @@ mod tests {
     #[tokio::test]
     async fn search_tool(schema: Valid<Schema>) {
         let schema = Arc::new(RwLock::new(schema));
-        let search = Search::new(schema.clone(), false, 1, 15_000_000, false, None)
-            .expect("Failed to create search tool");
+        let search = Search::new(
+            schema.clone(),
+            false,
+            1,
+            15_000_000,
+            false,
+            None,
+            SearchLimits::default(),
+        )
+        .expect("Failed to create search tool");
 
         let result = search
             .execute(Input {
@@ -270,14 +319,95 @@ mod tests {
         insta::assert_snapshot!(content_to_snapshot(result));
     }
 
+    fn search_with_limits(schema: Valid<Schema>, limits: SearchLimits) -> Search {
+        Search::new(
+            Arc::new(RwLock::new(schema)),
+            false,
+            1,
+            15_000_000,
+            false,
+            None,
+            limits,
+        )
+        .expect("Failed to create search tool")
+    }
+
+    #[rstest]
+    fn index_options_raise_max_type_matches_to_max_results(schema: Valid<Schema>) {
+        let limits = SearchLimits {
+            max_results: NonZeroUsize::new(20).unwrap(),
+            ..SearchLimits::default()
+        };
+        let search = search_with_limits(schema, limits);
+
+        assert_eq!(search.index_options().max_type_matches, 20);
+    }
+
+    #[rstest]
+    fn index_options_use_max_paths_per_type(schema: Valid<Schema>) {
+        let limits = SearchLimits {
+            max_paths_per_type: NonZeroUsize::new(7).unwrap(),
+            ..SearchLimits::default()
+        };
+        let search = search_with_limits(schema, limits);
+
+        assert_eq!(search.index_options().max_paths_per_type, 7);
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn search_returns_at_most_max_results_paths(schema: Valid<Schema>) {
+        let limits = SearchLimits {
+            max_results: NonZeroUsize::MIN,
+            ..SearchLimits::default()
+        };
+        let search = search_with_limits(schema, limits);
+
+        let result = search
+            .execute(Input {
+                terms: vec!["User".to_string()],
+            })
+            .await
+            .expect("Search execution failed");
+
+        // The one path is `Query -> user -> User`, so the result holds just those two types
+        assert_snapshot!(content_to_snapshot(result), @r"
+        type User implements Node {
+          id: ID!
+          createdAt: DateTime!
+          updatedAt: DateTime!
+          username: String!
+          email: String!
+          role: UserRole!
+          profile: UserProfile
+          posts: [Post!]!
+          comments: [Comment!]!
+          notifications: [Notification!]!
+          preferences: UserPreferences!
+        }
+
+        type Query {
+          user(id: ID!): User
+        }
+        ");
+    }
+
     const OLD_SCHEMA: &str = "type Query { oldField: Old } type Old { id: ID }";
     const NEW_SCHEMA: &str = "type Query { newField: New } type New { id: ID }";
 
     async fn search_after_reindex(term: &str) -> String {
         let parse = |sdl| Schema::parse_and_validate(sdl, "schema.graphql").unwrap();
         let schema = Arc::new(RwLock::new(parse(OLD_SCHEMA)));
-        let search = Search::new(schema.clone(), false, 1, 15_000_000, false, None)
-            .expect("Failed to create search tool");
+        let search = Search::new(
+            schema.clone(),
+            false,
+            1,
+            15_000_000,
+            false,
+            None,
+            SearchLimits::default(),
+        )
+        .expect("Failed to create search tool");
 
         let updated = parse(NEW_SCHEMA);
         let index = search
@@ -309,8 +439,16 @@ mod tests {
     async fn build_index_should_keep_the_current_index_until_replaced() {
         let parse = |sdl| Schema::parse_and_validate(sdl, "schema.graphql").unwrap();
         let schema = Arc::new(RwLock::new(parse(OLD_SCHEMA)));
-        let search = Search::new(schema, false, 1, 15_000_000, false, None)
-            .expect("Failed to create search tool");
+        let search = Search::new(
+            schema,
+            false,
+            1,
+            15_000_000,
+            false,
+            None,
+            SearchLimits::default(),
+        )
+        .expect("Failed to create search tool");
 
         search
             .build_index(&parse(NEW_SCHEMA))
@@ -329,8 +467,16 @@ mod tests {
     #[tokio::test]
     async fn referencing_types_are_collected(schema: Valid<Schema>) {
         let schema = Arc::new(RwLock::new(schema));
-        let search = Search::new(schema.clone(), true, 1, 15_000_000, false, None)
-            .expect("Failed to create search tool");
+        let search = Search::new(
+            schema.clone(),
+            true,
+            1,
+            15_000_000,
+            false,
+            None,
+            SearchLimits::default(),
+        )
+        .expect("Failed to create search tool");
 
         // Search for a type that should have references
         let result = search
@@ -366,6 +512,7 @@ mod tests {
             15_000_000,
             false,
             None,
+            SearchLimits::default(),
         )
         .expect("Failed to create search tool");
 
@@ -392,6 +539,7 @@ mod tests {
             15_000_000,
             false,
             None,
+            SearchLimits::default(),
         )
         .expect("Failed to create search tool");
 
@@ -408,10 +556,36 @@ mod tests {
 
     #[rstest]
     #[tokio::test]
+    async fn search_with_too_many_terms_returns_error(schema: Valid<Schema>) {
+        let search = search_with_limits(schema, SearchLimits::default());
+
+        let result = search
+            .execute(Input {
+                terms: vec!["user".to_string(); MAX_TERMS + 1],
+            })
+            .await
+            .expect("Search execution failed");
+
+        assert_eq!(
+            result,
+            CallToolResult::error(vec![ContentBlock::text("Provide at most 50 search terms")])
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
     async fn search_tool_description_is_not_minified(schema: Valid<Schema>) {
         let schema = Arc::new(RwLock::new(schema));
-        let search = Search::new(schema.clone(), false, 1, 15_000_000, false, None)
-            .expect("Failed to create search tool");
+        let search = Search::new(
+            schema.clone(),
+            false,
+            1,
+            15_000_000,
+            false,
+            None,
+            SearchLimits::default(),
+        )
+        .expect("Failed to create search tool");
 
         let description = search.tool.description.unwrap();
 
@@ -429,8 +603,16 @@ mod tests {
     #[tokio::test]
     async fn tool_description_minified(schema: Valid<Schema>) {
         let schema = Arc::new(RwLock::new(schema));
-        let search = Search::new(schema.clone(), false, 1, 15_000_000, true, None)
-            .expect("Failed to create search tool");
+        let search = Search::new(
+            schema.clone(),
+            false,
+            1,
+            15_000_000,
+            true,
+            None,
+            SearchLimits::default(),
+        )
+        .expect("Failed to create search tool");
 
         let description = search.tool.description.unwrap();
 

@@ -231,6 +231,8 @@ These fields are under the top-level `introspection` key. Learn more about the M
 | `search.enabled`            | `bool`   | `false`    | Enable search tool                                                    |
 | `search.index_memory_bytes` | `number` | `50000000` | Amount of memory used for indexing (in bytes)                         |
 | `search.leaf_depth`         | `number` | `1`        | Depth of subtype information to include from matching types           |
+| `search.max_results`        | `number` | `5`        | Maximum number of paths to matching types in each search result       |
+| `search.max_paths_per_type` | `number` | `3`        | Maximum number of paths to each matching type in a search result      |
 | `search.minify`             | `bool`   | `false`    | Minify search results to reduce context window usage                  |
 | `search.hint`               | `string` |            | Append custom instructions to the `search` tool description           |
 | `validate`                  | `object` |            | Validation tool configuration                                         |

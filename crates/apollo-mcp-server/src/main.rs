@@ -7,7 +7,7 @@ use apollo_mcp_registry::uplink::schema::SchemaSource;
 use apollo_mcp_server::custom_scalar_map::CustomScalarMap;
 use apollo_mcp_server::errors::ServerError;
 use apollo_mcp_server::operations::OperationSource;
-use apollo_mcp_server::server::{ConfigReloader, Server, Transport};
+use apollo_mcp_server::server::{ConfigReloader, SearchLimits, Server, Transport};
 use clap::Parser;
 use clap::builder::Styles;
 use clap::builder::styling::{AnsiColor, Effects};
@@ -192,6 +192,10 @@ fn build_server(config_path: Option<&std::path::Path>) -> anyhow::Result<Server>
         )
         .search_leaf_depth(config.introspection.search.leaf_depth)
         .index_memory_bytes(config.introspection.search.index_memory_bytes)
+        .search_limits(SearchLimits {
+            max_results: config.introspection.search.max_results,
+            max_paths_per_type: config.introspection.search.max_paths_per_type,
+        })
         .health_check(config.health_check)
         .cors(config.cors)
         .server_info(config.server_info)
