@@ -430,8 +430,12 @@ impl SchemaIndex {
     where
         I: IntoIterator<Item = String>,
     {
-        // A repeated term counts once towards the number of terms a type matches
-        let terms: Vec<String> = terms.into_iter().unique().collect();
+        // A repeated term counts once towards the number of terms a type matches. Two terms are
+        // the same if they name the same root field and have the same tokens.
+        let terms: Vec<String> = terms
+            .into_iter()
+            .unique_by(|term| (term.to_lowercase(), self.tokens(term)))
+            .collect();
         let root_field_names: HashSet<String> =
             terms.iter().map(|term| term.to_lowercase()).collect();
         let searcher = self.inner.reader()?.searcher();
@@ -1146,8 +1150,10 @@ mod tests {
         );
     }
 
-    #[test]
-    fn search_counts_a_repeated_term_once() {
+    #[rstest]
+    #[case::same_text(["alpha", "alpha", "beta"])]
+    #[case::different_case(["alpha", "ALPHA", "beta"])]
+    fn search_counts_a_repeated_term_once(#[case] terms: [&str; 3]) {
         // Beta has the higher score, so Alpha comes first only if `alpha` counts twice
         let index = index_for(&format!(
             "type Query {{ first: Alpha second: Beta }}
@@ -1155,9 +1161,35 @@ mod tests {
             \"\"\"beta\"\"\" type Beta {{ id: ID }}",
             "filler ".repeat(100)
         ));
+        assert_eq!(top_paths(&index, &terms, 1), ["Query -> second -> Beta"]);
+    }
+
+    #[test]
+    fn search_counts_terms_with_different_tokens_separately() {
+        // `fooBar` splits into `foo` and `bar`, so it isn't `foobar` repeated. Beta has the
+        // higher score, so Alpha comes first only if both count.
+        let index = index_for(&format!(
+            "type Query {{ first: Alpha second: Beta }}
+            \"\"\"foo bar foobar {}\"\"\" type Alpha {{ id: ID }}
+            \"\"\"beta\"\"\" type Beta {{ id: ID }}",
+            "filler ".repeat(100)
+        ));
         assert_eq!(
-            top_paths(&index, &["alpha", "alpha", "beta"], 1),
-            ["Query -> second -> Beta"]
+            top_paths(&index, &["fooBar", "foobar", "beta"], 1),
+            ["Query -> first -> Alpha"]
+        );
+    }
+
+    #[test]
+    fn search_pins_a_root_field_named_like_a_term_with_the_tokens_of_another() {
+        // `posts` has the same token as `post`, but only `posts` names the root field
+        let index = index_for(
+            "type Query { posts: Payload other: Other } type Payload { id: ID }
+            \"\"\"post\"\"\" type Other { id: ID }",
+        );
+        assert_eq!(
+            top_paths(&index, &["post", "posts"], 1),
+            ["Query -> posts -> Payload"]
         );
     }
 
