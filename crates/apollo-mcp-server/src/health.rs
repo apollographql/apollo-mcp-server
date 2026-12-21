@@ -313,6 +313,14 @@ mod tests {
         assert!(!health_check.ready.load(Ordering::SeqCst));
     }
 
+    fn quick_sampling_config() -> HealthCheckConfig {
+        let mut config = HealthCheckConfig::default();
+        config.readiness.allowed = 2;
+        config.readiness.interval.sampling = Duration::from_millis(50);
+        config.readiness.interval.unready = Some(Duration::from_millis(300));
+        config
+    }
+
     mod enable_router {
         use super::*;
         use axum::{body::Body, http::Request};
@@ -461,6 +469,36 @@ mod tests {
         use axum::{body::Body, http::Request};
         use http_body_util::BodyExt;
         use tower::ServiceExt;
+
+        // The server hands clones of the health check to the router and the transport and drops
+        // the original, so the probe must keep sampling what the surviving clones record.
+        #[tokio::test(start_paused = true)]
+        async fn samples_rejections_from_the_surviving_writer() {
+            let health_check = HealthCheck::new(quick_sampling_config());
+            let app = health_check.router();
+            let writer = health_check.clone();
+            drop(health_check);
+
+            let probe = || {
+                app.clone().oneshot(
+                    Request::builder()
+                        .uri("/health?ready")
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+            };
+            assert_eq!(probe().await.unwrap().status(), StatusCode::OK);
+            for _ in 0..3 {
+                writer.record_rejection();
+            }
+            sleep(Duration::from_millis(60)).await;
+            assert_eq!(
+                probe().await.unwrap().status(),
+                StatusCode::SERVICE_UNAVAILABLE
+            );
+            sleep(Duration::from_millis(300)).await;
+            assert_eq!(probe().await.unwrap().status(), StatusCode::OK);
+        }
 
         #[tokio::test]
         async fn serves_the_health_endpoint_standalone() {
