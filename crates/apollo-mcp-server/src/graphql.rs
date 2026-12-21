@@ -110,13 +110,13 @@ pub trait Executable {
             }
         };
 
+        let status = response.status();
         let result = match response.json::<Value>().await {
             Ok(json) => {
-                let is_error = Some(
-                    json.get("errors")
-                        .filter(|value| !matches!(value, Value::Null))
-                        .is_some(),
-                );
+                let has_errors = json
+                    .get("errors")
+                    .filter(|value| !matches!(value, Value::Null))
+                    .is_some();
 
                 // When the operation has @private fields, split the response:
                 // - restricted (without @private fields) goes to structured_content
@@ -135,13 +135,20 @@ pub trait Executable {
                     tracing::Span::current().record("apollo.mcp.graphql_response", s.as_str());
                 }
 
-                let result = if is_error == Some(true) {
-                    CallToolResult::structured_error(structured_content)
+                let result = if has_errors {
+                    CallToolResult::structured_error(structured_content).with_meta(meta)
+                } else if !status.is_success() {
+                    CallToolResult::error(vec![ContentBlock::text(format!(
+                        "GraphQL request failed with HTTP status {status}: {structured_content}"
+                    ))])
                 } else {
-                    CallToolResult::structured(structured_content)
+                    CallToolResult::structured(structured_content).with_meta(meta)
                 };
-                Ok(result.with_meta(meta))
+                Ok(result)
             }
+            Err(e) if !status.is_success() => Ok(CallToolResult::error(vec![ContentBlock::text(
+                format!("GraphQL request failed with HTTP status {status}: {e}"),
+            )])),
             Err(e) => Ok(CallToolResult::error(vec![ContentBlock::text(format!(
                 "Failed to read GraphQL response body: {e}"
             ))])),
@@ -709,5 +716,229 @@ mod test {
                 }
             }
         }
+    }
+
+    #[tokio::test]
+    async fn non_2xx_json_without_errors_returns_tool_error() {
+        let mut server = mockito::Server::new_async().await;
+        let url = Url::parse(server.url().as_str()).unwrap();
+        let mock = server
+            .mock("POST", "/")
+            .with_status(502)
+            .with_header("content-type", "application/json")
+            .with_body(json!({ "message": "upstream proxy timeout" }).to_string())
+            .expect(1)
+            .create_async()
+            .await;
+
+        let result = TestExecutable {}
+            .execute(Request {
+                input: json!({}),
+                endpoint: &url,
+                headers: &HeaderMap::new(),
+            })
+            .await
+            .unwrap();
+
+        mock.assert();
+        assert_eq!(
+            result.is_error,
+            Some(true),
+            "HTTP 502 JSON without errors should be flagged as an error, got: {result:?}"
+        );
+        assert!(
+            result.structured_content.is_none(),
+            "non-GraphQL HTTP 502 error should not attach structured_content"
+        );
+        let ContentBlock::Text(text) = &result.content[0] else {
+            panic!("Expected text content");
+        };
+        assert!(
+            text.text.contains("502 Bad Gateway"),
+            "error text should include HTTP status: {}",
+            text.text
+        );
+        assert!(
+            text.text.contains("upstream proxy timeout"),
+            "error text should include response body: {}",
+            text.text
+        );
+    }
+
+    #[tokio::test]
+    async fn non_2xx_unauthorized_and_null_errors_return_tool_error() {
+        for (body, expected_snippet) in [
+            (json!({ "error": "unauthorized" }), "unauthorized"),
+            (json!({ "data": null, "errors": null }), "\"errors\":null"),
+        ] {
+            let mut server = mockito::Server::new_async().await;
+            let url = Url::parse(server.url().as_str()).unwrap();
+            let mock = server
+                .mock("POST", "/")
+                .with_status(401)
+                .with_header("content-type", "application/json")
+                .with_body(body.to_string())
+                .expect(1)
+                .create_async()
+                .await;
+
+            let result = TestExecutable {}
+                .execute(Request {
+                    input: json!({}),
+                    endpoint: &url,
+                    headers: &HeaderMap::new(),
+                })
+                .await
+                .unwrap();
+
+            mock.assert();
+            assert_eq!(result.is_error, Some(true));
+            assert!(result.structured_content.is_none());
+            let ContentBlock::Text(text) = &result.content[0] else {
+                panic!("Expected text content");
+            };
+            assert!(
+                text.text.contains("401 Unauthorized"),
+                "error text should include HTTP status: {}",
+                text.text
+            );
+            assert!(
+                text.text.contains(expected_snippet),
+                "error text should include response body: {}",
+                text.text
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn non_2xx_graphql_json_with_errors_preserves_structured_error() {
+        for (status, body) in [
+            (400, json!({ "errors": [{ "message": "Syntax Error" }] })),
+            (
+                500,
+                json!({ "data": null, "errors": [{ "message": "Internal error" }] }),
+            ),
+        ] {
+            let mut server = mockito::Server::new_async().await;
+            let url = Url::parse(server.url().as_str()).unwrap();
+            let mock = server
+                .mock("POST", "/")
+                .with_status(status)
+                .with_header("content-type", "application/json")
+                .with_body(body.to_string())
+                .expect(1)
+                .create_async()
+                .await;
+
+            let result = TestExecutable {}
+                .execute(Request {
+                    input: json!({}),
+                    endpoint: &url,
+                    headers: &HeaderMap::new(),
+                })
+                .await
+                .unwrap();
+
+            mock.assert();
+            assert_eq!(result.is_error, Some(true));
+            assert_eq!(result.structured_content, Some(body));
+        }
+    }
+
+    #[tokio::test]
+    async fn non_2xx_non_json_body_includes_http_status_in_error() {
+        let mut server = mockito::Server::new_async().await;
+        let url = Url::parse(server.url().as_str()).unwrap();
+        let mock = server
+            .mock("POST", "/")
+            .with_status(503)
+            .with_header("content-type", "text/html")
+            .with_body("<html>maintenance</html>")
+            .expect(1)
+            .create_async()
+            .await;
+
+        let result = TestExecutable {}
+            .execute(Request {
+                input: json!({}),
+                endpoint: &url,
+                headers: &HeaderMap::new(),
+            })
+            .await
+            .unwrap();
+
+        mock.assert();
+        assert_eq!(result.is_error, Some(true));
+        assert!(result.structured_content.is_none());
+        let ContentBlock::Text(text) = &result.content[0] else {
+            panic!("Expected text content");
+        };
+        assert!(
+            text.text.contains("503 Service Unavailable"),
+            "error text should include HTTP status: {}",
+            text.text
+        );
+    }
+
+    #[tokio::test]
+    async fn non_2xx_json_error_does_not_leak_private_fields() {
+        use crate::operations::private_fields::PrivateFieldTree;
+
+        struct PrivateExecutable(PrivateFieldTree);
+        impl Executable for PrivateExecutable {
+            fn operation(&self, _input: Value) -> Result<OperationDetails, ValidationError> {
+                Ok(OperationDetails {
+                    query: "query Q { secret }".to_string(),
+                    operation_name: Some("Q".to_string()),
+                    private_fields: Some(self.0.clone()),
+                })
+            }
+
+            fn variables(&self, _input: Value) -> Result<Value, ValidationError> {
+                Ok(json!({}))
+            }
+        }
+
+        let (_stripped, tree) = process_private_directives("query Q { secret @private }")
+            .unwrap()
+            .expect("query should have @private fields");
+
+        let mut server = mockito::Server::new_async().await;
+        let url = Url::parse(server.url().as_str()).unwrap();
+        let mock = server
+            .mock("POST", "/")
+            .with_status(500)
+            .with_header("content-type", "application/json")
+            .with_body(json!({ "data": { "secret": "supersecret-pii" } }).to_string())
+            .expect(1)
+            .create_async()
+            .await;
+
+        let result = PrivateExecutable(tree)
+            .execute(Request {
+                input: json!({}),
+                endpoint: &url,
+                headers: &HeaderMap::new(),
+            })
+            .await
+            .unwrap();
+
+        mock.assert();
+        assert_eq!(result.is_error, Some(true));
+        assert!(result.structured_content.is_none());
+        assert!(result.meta.is_none());
+        let ContentBlock::Text(text) = &result.content[0] else {
+            panic!("Expected text content");
+        };
+        assert!(
+            text.text.contains("500 Internal Server Error"),
+            "error text should include HTTP status: {}",
+            text.text
+        );
+        assert!(
+            !text.text.contains("supersecret-pii"),
+            "error text leaked @private value: {}",
+            text.text
+        );
     }
 }
