@@ -25,6 +25,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::time::Instant;
+use tokio_util::task::AbortOnDropHandle;
 use tracing::{debug, trace};
 
 /// Health status enumeration
@@ -139,7 +140,8 @@ pub struct HealthCheck {
     live: Arc<AtomicBool>,
     ready: Arc<AtomicBool>,
     rejected: Arc<AtomicUsize>,
-    ticker: Arc<tokio::task::JoinHandle<()>>,
+    /// Held only so the sampling task is aborted when the last clone drops.
+    _ticker: Arc<AbortOnDropHandle<()>>,
 }
 
 impl HealthCheck {
@@ -183,7 +185,7 @@ impl HealthCheck {
             live,
             ready,
             rejected,
-            ticker: Arc::new(ticker),
+            _ticker: Arc::new(AbortOnDropHandle::new(ticker)),
         }
     }
 
@@ -265,12 +267,6 @@ impl HealthCheck {
     }
 }
 
-impl Drop for HealthCheck {
-    fn drop(&mut self) {
-        self.ticker.abort();
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -319,6 +315,34 @@ mod tests {
         config.readiness.interval.sampling = Duration::from_millis(50);
         config.readiness.interval.unready = Some(Duration::from_millis(300));
         config
+    }
+
+    mod sampler_lifetime {
+        use super::*;
+
+        // The sampling task must end with the last owner, or every `HealthCheck` the server
+        // builds (for example on a config reload) would leak a task.
+        #[tokio::test(start_paused = true)]
+        async fn ends_only_after_the_last_clone_is_dropped() {
+            let health_check = HealthCheck::new(quick_sampling_config());
+            let sampler = health_check._ticker.abort_handle();
+            let clone = health_check.clone();
+
+            drop(health_check);
+            // Give the runtime time to (wrongly) end the task
+            sleep(Duration::from_millis(200)).await;
+            assert!(!sampler.is_finished(), "a clone is still alive");
+
+            drop(clone);
+            // Poll in virtual time, so a slow abort fails the test instead of hanging it
+            for _ in 0..20 {
+                if sampler.is_finished() {
+                    return;
+                }
+                sleep(Duration::from_millis(10)).await;
+            }
+            panic!("the sampling task outlived every owner");
+        }
     }
 
     mod enable_router {

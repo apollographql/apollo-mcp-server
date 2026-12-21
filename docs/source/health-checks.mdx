@@ -58,7 +58,7 @@ The health check provides different responses based on query parameters:
 
 ### Probes
 
-The server tracks failed requests and automatically marks itself as unready if too many failures occur within a sampling interval:
+The server tracks rejected requests and automatically marks itself as unready if too many are rejected within a sampling interval. The server counts MCP errors from tool execution, including calls to unknown tools. It ignores errors carried in tool results, including GraphQL errors and downstream connection failures.
 
 - **Sampling interval**: How often the server checks the rejection count (default: 5 seconds)
 - **Allowed rejections**: Maximum failures allowed before becoming unready (default: 100)
