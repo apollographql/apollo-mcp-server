@@ -57,7 +57,6 @@ reqwest-tracing = { version = "0.7.1", features = ["opentelemetry_0_32"] }
 reqwest.workspace = true
 secrecy.workspace = true
 sha2 = "0.10.9"
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rmcp.workspace = true
 schemars = { version = "1.2.3", features = ["url2"] }
 serde.workspace = true

@@ -143,12 +143,15 @@ impl TlsConfig {
                     path: ca_cert_path.clone(),
                     source: e,
                 })?;
-            let cert = reqwest::Certificate::from_pem(&cert_bytes).map_err(|_| {
-                TlsConfigError::CertificateParse {
+            let certs = reqwest::Certificate::from_pem_bundle(&cert_bytes)
+                .ok()
+                .filter(|certs| !certs.is_empty())
+                .ok_or_else(|| TlsConfigError::CertificateParse {
                     path: ca_cert_path.clone(),
-                }
-            })?;
-            builder = builder.add_root_certificate(cert);
+                })?;
+            for cert in certs {
+                builder = builder.add_root_certificate(cert);
+            }
             tracing::debug!("Added custom CA certificate from {:?}", ca_cert_path);
         }
 
