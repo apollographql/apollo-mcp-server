@@ -1,6 +1,7 @@
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
+use apollo_mcp_registry::http_client::{client_builder, error_chain};
 use parking_lot::Mutex;
 use reqwest::Method;
 use rhai::plugin::*;
@@ -8,7 +9,8 @@ use rhai::{Engine, EvalAltResult, Map, Module};
 
 use crate::types::{HttpResponse, Promise, PromiseState};
 
-static HTTP_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(reqwest::Client::new);
+static HTTP_CLIENT: LazyLock<Result<reqwest::Client, String>> =
+    LazyLock::new(|| client_builder().build().map_err(|e| error_chain(&e)));
 
 const DEFAULT_TIMEOUT_SECS: u64 = 30;
 
@@ -88,7 +90,7 @@ async fn execute_request(
     url: String,
     options: HttpOptions,
 ) -> Result<HttpResponse, String> {
-    let mut builder = HTTP_CLIENT.request(method, &url);
+    let mut builder = HTTP_CLIENT.as_ref()?.request(method, &url);
 
     for (k, v) in &options.headers {
         builder = builder.header(k.as_str(), v.as_str());

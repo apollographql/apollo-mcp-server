@@ -226,7 +226,7 @@ where
     TransformedResponse: Send + 'static + Debug,
 {
     let (sender, receiver) = channel(2);
-    let client = match reqwest::Client::builder()
+    let client = match crate::http_client::client_builder()
         .no_gzip()
         .timeout(uplink_config.timeout)
         .build()

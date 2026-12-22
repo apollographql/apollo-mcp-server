@@ -6,6 +6,7 @@ use crate::errors::McpError;
 use crate::generated::telemetry::{TelemetryAttribute, TelemetryMetric};
 use crate::meter;
 use crate::operations::private_fields::{PrivateFieldTree, filter_private_fields};
+use apollo_mcp_registry::http_client::{client_builder, error_chain};
 use opentelemetry::KeyValue;
 use reqwest::header::HeaderMap;
 use reqwest_middleware::{ClientBuilder, ClientWithMiddleware, Extension};
@@ -30,11 +31,12 @@ pub struct OperationDetails {
     pub private_fields: Option<PrivateFieldTree>,
 }
 
-static GRAPHQL_CLIENT: LazyLock<ClientWithMiddleware> = LazyLock::new(|| {
-    ClientBuilder::new(reqwest_middleware::reqwest::Client::new())
+static GRAPHQL_CLIENT: LazyLock<Result<ClientWithMiddleware, String>> = LazyLock::new(|| {
+    let client = client_builder().build().map_err(|e| error_chain(&e))?;
+    Ok(ClientBuilder::new(client)
         .with_init(Extension(OtelName("mcp-graphql-client".into())))
         .with(TracingMiddleware::default())
-        .build()
+        .build())
 });
 
 #[derive(Debug, PartialEq)]
@@ -92,7 +94,15 @@ pub trait Executable {
             request_body.insert(String::from("operationName"), Value::String(op_name));
         }
 
-        let response = match GRAPHQL_CLIENT
+        let client = match &*GRAPHQL_CLIENT {
+            Ok(client) => client,
+            Err(e) => {
+                return Ok(CallToolResult::error(vec![ContentBlock::text(format!(
+                    "Failed to build HTTP client: {e}"
+                ))]));
+            }
+        };
+        let response = match client
             .post(request.endpoint.as_str())
             .headers(request.headers.clone())
             .body(Value::Object(request_body).to_string())

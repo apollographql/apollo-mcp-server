@@ -12,4 +12,4 @@ Three things behave differently:
 
 - rustls connects only with TLS 1.2 or 1.3.
 - rustls is stricter than OpenSSL about malformed certificates, so a private CA or server certificate that OpenSSL accepted can now fail. If a connection that worked before fails after you upgrade, look at the certificate first.
-- `transport.auth.tls.ca_cert` now trusts every certificate in the file. Before, the server trusted only the first one.
+- `transport.auth.tls.ca_cert` now trusts every certificate in the file. Before, the server trusted only the first one on Linux, and refused to start on macOS when the file had more than one.

@@ -4,6 +4,7 @@ use crate::runtime::Config;
 use crate::runtime::filtering_exporter::FilteringExporter;
 use crate::runtime::logging::{ConsoleStream, Logging};
 use crate::runtime::telemetry::sampler::SamplerOption;
+use apollo_mcp_registry::http_client::has_system_ca_certificates;
 use apollo_mcp_server::generated::telemetry::TelemetryAttribute;
 use apollo_mcp_server::server::{
     MCP_SERVER_OPERATION_DURATION, MCP_SERVER_OPERATION_DURATION_KEYS, w3c_text_map_propagator,
@@ -402,6 +403,24 @@ fn warn_resource_conflicts(conflicts: &[ResourceConflict]) {
     }
 }
 
+/// Replaces the exporter's default client on a host without CA certificates,
+/// where building the default one panics.
+fn with_usable_http_client<B: WithHttpConfig>(builder: B) -> Result<B, anyhow::Error> {
+    if has_system_ca_certificates() {
+        return Ok(builder);
+    }
+    // A blocking client can't be built on a thread that runs a Tokio runtime.
+    let client = std::thread::spawn(|| {
+        reqwest::blocking::Client::builder()
+            .tls_certs_only([])
+            .timeout(opentelemetry_otlp::OTEL_EXPORTER_OTLP_TIMEOUT_DEFAULT)
+            .build()
+    })
+    .join()
+    .map_err(|_| anyhow::anyhow!("Failed to build the OTLP HTTP client"))??;
+    Ok(builder.with_http_client(client))
+}
+
 fn init_meter_provider(
     telemetry: &Telemetry,
     resource: Resource,
@@ -432,8 +451,7 @@ fn init_meter_provider(
             endpoint,
             temporality,
             headers,
-        } => opentelemetry_otlp::MetricExporter::builder()
-            .with_http()
+        } => with_usable_http_client(opentelemetry_otlp::MetricExporter::builder().with_http())?
             .with_endpoint(endpoint)
             .with_temporality(temporality.into())
             .with_headers(headers.clone())
@@ -522,8 +540,7 @@ fn init_tracer_provider(
             .build()?,
         TraceTelemetryExporter::HttpProtobuf {
             endpoint, headers, ..
-        } => opentelemetry_otlp::SpanExporter::builder()
-            .with_http()
+        } => with_usable_http_client(opentelemetry_otlp::SpanExporter::builder().with_http())?
             .with_endpoint(endpoint)
             .with_headers(headers.clone())
             .build()?,

@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
+use apollo_mcp_registry::http_client::{client_builder, error_chain};
 use axum::{
     Json, Router,
     extract::{Request, State},
@@ -100,10 +101,15 @@ pub enum TlsConfigError {
         path: PathBuf,
         source: std::io::Error,
     },
-    #[error("Failed to parse CA certificate from {path}: invalid PEM format")]
-    CertificateParse { path: PathBuf },
-    #[error("Failed to build HTTP client: {0}")]
-    ClientBuild(#[from] reqwest::Error),
+    #[error("No certificates found in CA certificate file {path}")]
+    CertificateMissing { path: PathBuf },
+    #[error("Failed to parse CA certificate from {path}: {}", error_chain(source))]
+    CertificateParse {
+        path: PathBuf,
+        source: reqwest::Error,
+    },
+    #[error("Failed to build HTTP client: {}", error_chain(.0))]
+    ClientBuild(#[source] reqwest::Error),
     #[error("Auth server URL at index {index} ({url}) has no host")]
     ServerUrlMissingHost { index: usize, url: String },
     #[error("Resource URL has non-HTTP(S) scheme '{scheme}': {url}")]
@@ -127,14 +133,26 @@ impl TlsConfig {
         &self,
         default_headers: HeaderMap,
     ) -> Result<reqwest::Client, TlsConfigError> {
-        Ok(self.client_builder(default_headers)?.build()?)
+        self.build(self.client_builder(default_headers)?)
+    }
+
+    /// Builds the client. Malformed certificates are only detected here, because
+    /// reading the file decodes the PEM without looking inside.
+    fn build(&self, builder: reqwest::ClientBuilder) -> Result<reqwest::Client, TlsConfigError> {
+        builder.build().map_err(|source| match &self.ca_cert {
+            Some(path) => TlsConfigError::CertificateParse {
+                path: path.clone(),
+                source,
+            },
+            None => TlsConfigError::ClientBuild(source),
+        })
     }
 
     fn client_builder(
         &self,
         default_headers: HeaderMap,
     ) -> Result<reqwest::ClientBuilder, TlsConfigError> {
-        let mut builder = reqwest::Client::builder().default_headers(default_headers);
+        let mut builder = client_builder().default_headers(default_headers);
 
         // Add custom CA certificate if provided
         if let Some(ca_cert_path) = &self.ca_cert {
@@ -143,12 +161,17 @@ impl TlsConfig {
                     path: ca_cert_path.clone(),
                     source: e,
                 })?;
-            let certs = reqwest::Certificate::from_pem_bundle(&cert_bytes)
-                .ok()
-                .filter(|certs| !certs.is_empty())
-                .ok_or_else(|| TlsConfigError::CertificateParse {
+            let certs = reqwest::Certificate::from_pem_bundle(&cert_bytes).map_err(|source| {
+                TlsConfigError::CertificateParse {
                     path: ca_cert_path.clone(),
-                })?;
+                    source,
+                }
+            })?;
+            if certs.is_empty() {
+                return Err(TlsConfigError::CertificateMissing {
+                    path: ca_cert_path.clone(),
+                });
+            }
             for cert in certs {
                 builder = builder.add_root_certificate(cert);
             }
@@ -570,7 +593,7 @@ impl Config {
             // points.
             builder = builder.redirect(reqwest::redirect::Policy::none());
         }
-        Ok(builder.build()?)
+        self.tls.build(builder)
     }
 
     /// Builds the introspector when `introspection` is configured.
@@ -1835,8 +1858,17 @@ pub(crate) mod tests {
 
     mod tls_config {
         use super::*;
+        use rcgen::{
+            BasicConstraints, CertificateParams, CertifiedIssuer, DnType, ExtendedKeyUsagePurpose,
+            IsCa, KeyPair,
+        };
+        use rstest::rstest;
+        use std::error::Error;
         use std::io::Write;
         use tempfile::NamedTempFile;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio_rustls::TlsAcceptor;
+        use tokio_rustls::rustls::{self, pki_types::PrivateKeyDer};
 
         #[test]
         fn rejects_server_url_without_host() {
@@ -1933,8 +1965,7 @@ emyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=
         }
 
         #[test]
-        fn invalid_pem_returns_error() {
-            // Create a temporary file with invalid PEM content
+        fn ca_cert_file_without_certificates_returns_error() {
             let mut temp_file = NamedTempFile::new().unwrap();
             temp_file.write_all(b"not a valid certificate").unwrap();
 
@@ -1943,11 +1974,89 @@ emyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=
                 danger_accept_invalid_certs: false,
             };
             let result = config.build_client(HeaderMap::new());
-            assert!(result.is_err());
             assert!(matches!(
                 result.unwrap_err(),
-                TlsConfigError::CertificateParse { .. }
+                TlsConfigError::CertificateMissing { .. }
             ));
+        }
+
+        #[rstest]
+        #[case::invalid_base64("-----BEGIN CERTIFICATE-----\n!!!!\n-----END CERTIFICATE-----\n")]
+        #[case::invalid_der("-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n")]
+        fn malformed_ca_cert_error_names_file_and_cause(#[case] pem: &str) {
+            let mut temp_file = NamedTempFile::new().unwrap();
+            temp_file.write_all(pem.as_bytes()).unwrap();
+
+            let config = TlsConfig {
+                ca_cert: Some(temp_file.path().to_path_buf()),
+                danger_accept_invalid_certs: false,
+            };
+            let error = config.build_client(HeaderMap::new()).unwrap_err();
+
+            let TlsConfigError::CertificateParse { path, source } = &error else {
+                panic!("expected CertificateParse, got {error:?}");
+            };
+            assert_eq!(path, temp_file.path());
+            let cause = source.source().expect("reqwest reports the cause");
+            assert!(error.to_string().contains(&cause.to_string()));
+        }
+
+        #[tokio::test]
+        async fn trusts_every_certificate_in_ca_cert_file() {
+            let [first_ca, second_ca] = ["First CA", "Second CA"].map(|name| {
+                let mut params = CertificateParams::default();
+                params.distinguished_name.push(DnType::CommonName, name);
+                params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+                CertifiedIssuer::self_signed(params, KeyPair::generate().unwrap()).unwrap()
+            });
+            let mut ca_file = NamedTempFile::new().unwrap();
+            ca_file.write_all(first_ca.pem().as_bytes()).unwrap();
+            ca_file.write_all(second_ca.pem().as_bytes()).unwrap();
+
+            let server_key = KeyPair::generate().unwrap();
+            let mut params = CertificateParams::new(vec!["localhost".to_string()]).unwrap();
+            params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
+            // macOS rejects server certificates that are valid for too long.
+            let now = std::time::SystemTime::now();
+            params.not_before = (now - Duration::from_secs(60 * 60)).into();
+            params.not_after = (now + Duration::from_secs(24 * 60 * 60)).into();
+            let server_cert = params.signed_by(&server_key, &second_ca).unwrap();
+            let tls = rustls::ServerConfig::builder()
+                .with_no_client_auth()
+                .with_single_cert(
+                    vec![server_cert.der().clone()],
+                    PrivateKeyDer::Pkcs8(server_key.serialize_der().into()),
+                )
+                .unwrap();
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            tokio::spawn(async move {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut stream = TlsAcceptor::from(Arc::new(tls))
+                    .accept(stream)
+                    .await
+                    .unwrap();
+                assert_ne!(stream.read(&mut [0; 1024]).await.unwrap(), 0);
+                stream
+                    .write_all(b"HTTP/1.1 204 No Content\r\n\r\n")
+                    .await
+                    .unwrap();
+                stream.shutdown().await.unwrap();
+            });
+
+            let config = TlsConfig {
+                ca_cert: Some(ca_file.path().to_path_buf()),
+                danger_accept_invalid_certs: false,
+            };
+            let response = config
+                .build_client(HeaderMap::new())
+                .unwrap()
+                .get(format!("https://localhost:{port}/"))
+                .send()
+                .await
+                .unwrap();
+
+            assert_eq!(response.status(), 204);
         }
 
         #[test]

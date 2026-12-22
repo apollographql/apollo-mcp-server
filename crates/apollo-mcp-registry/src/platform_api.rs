@@ -1,3 +1,4 @@
+use crate::http_client::client_builder;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, InvalidHeaderValue};
 use secrecy::{ExposeSecret, SecretString};
 use std::fmt::Debug;
@@ -38,9 +39,13 @@ impl RequestError {
 }
 
 /// Shared HTTP client so polling requests reuse connections.
-fn http_client() -> &'static reqwest::Client {
+fn http_client() -> Result<&'static reqwest::Client, reqwest::Error> {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT.get_or_init(reqwest::Client::new)
+    if let Some(client) = CLIENT.get() {
+        return Ok(client);
+    }
+    let client = client_builder().build()?;
+    Ok(CLIENT.get_or_init(|| client))
 }
 
 /// Send a GraphQL request to the Platform API and deserialize the response data.
@@ -52,6 +57,7 @@ where
     Query: graphql_client::GraphQLQuery,
 {
     let res = http_client()
+        .map_err(RequestError::Request)?
         .post(platform_api_config.registry_url.clone())
         .headers(HeaderMap::from_iter([
             (

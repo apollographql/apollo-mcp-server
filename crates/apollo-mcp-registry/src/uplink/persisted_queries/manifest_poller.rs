@@ -139,7 +139,7 @@ async fn create_manifest_stream(
         ManifestSource::LocalStatic(paths) => Ok(stream::once(load_local_manifests(paths)).boxed()),
         ManifestSource::LocalHotReload(paths) => Ok(create_hot_reload_stream(paths).boxed()),
         ManifestSource::Uplink(uplink_config) => {
-            let client = Client::builder()
+            let client = crate::http_client::client_builder()
                 .timeout(uplink_config.timeout)
                 .gzip(true)
                 .build()?;
