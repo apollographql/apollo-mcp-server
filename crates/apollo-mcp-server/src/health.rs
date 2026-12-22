@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::time::Instant;
 use tokio_util::task::AbortOnDropHandle;
-use tracing::{debug, trace};
+use tracing::{info, trace, warn};
 
 /// Health status enumeration
 #[derive(Debug, Serialize)]
@@ -169,13 +169,13 @@ impl HealthCheck {
                     interval.tick().await;
                     // Take the count, so each sampling interval is judged on its own rejections
                     if my_rejected.swap(0, Ordering::Relaxed) > allowed {
-                        debug!("Health check readiness threshold exceeded, marking as unready");
+                        warn!("Health check readiness threshold exceeded, marking as unready");
                         my_ready.store(false, Ordering::SeqCst);
                         tokio::time::sleep(recovery_interval).await;
                         // Rejections during the unready period don't count towards the next one
                         my_rejected.store(0, Ordering::Relaxed);
                         my_ready.store(true, Ordering::SeqCst);
-                        debug!("Health check readiness restored");
+                        info!("Health check readiness restored");
                         break;
                     }
                 }
