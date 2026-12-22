@@ -138,17 +138,23 @@ pub trait Executable {
                 let result = if has_errors {
                     CallToolResult::structured_error(structured_content).with_meta(meta)
                 } else if !status.is_success() {
-                    CallToolResult::error(vec![ContentBlock::text(format!(
+                    let message = format!(
                         "GraphQL request failed with HTTP status {status}: {structured_content}"
-                    ))])
+                    );
+                    CallToolResult::structured_error(
+                        serde_json::json!({ "errors": [{ "message": message }] }),
+                    )
                 } else {
                     CallToolResult::structured(structured_content).with_meta(meta)
                 };
                 Ok(result)
             }
-            Err(e) if !status.is_success() => Ok(CallToolResult::error(vec![ContentBlock::text(
-                format!("GraphQL request failed with HTTP status {status}: {e}"),
-            )])),
+            Err(e) if !status.is_success() => {
+                let message = format!("GraphQL request failed with HTTP status {status}: {e}");
+                Ok(CallToolResult::structured_error(
+                    serde_json::json!({ "errors": [{ "message": message }] }),
+                ))
+            }
             Err(e) => Ok(CallToolResult::error(vec![ContentBlock::text(format!(
                 "Failed to read GraphQL response body: {e}"
             ))])),
@@ -746,103 +752,99 @@ mod test {
             Some(true),
             "HTTP 502 JSON without errors should be flagged as an error, got: {result:?}"
         );
+        let msg = result
+            .structured_content
+            .as_ref()
+            .and_then(|v| v["errors"][0]["message"].as_str())
+            .expect("non-GraphQL HTTP 502 error should return GraphQL-shaped structured_content");
         assert!(
-            result.structured_content.is_none(),
-            "non-GraphQL HTTP 502 error should not attach structured_content"
-        );
-        let ContentBlock::Text(text) = &result.content[0] else {
-            panic!("Expected text content");
-        };
-        assert!(
-            text.text.contains("502 Bad Gateway"),
-            "error text should include HTTP status: {}",
-            text.text
+            msg.contains("502 Bad Gateway"),
+            "error message should include HTTP status: {msg}"
         );
         assert!(
-            text.text.contains("upstream proxy timeout"),
-            "error text should include response body: {}",
-            text.text
+            msg.contains("upstream proxy timeout"),
+            "error message should include response body: {msg}"
         );
     }
 
+    #[rstest::rstest]
+    #[case(401, "401 Unauthorized", json!({ "error": "unauthorized" }), "unauthorized")]
+    #[case(401, "401 Unauthorized", json!({ "data": null, "errors": null }), "\"errors\":null")]
     #[tokio::test]
-    async fn non_2xx_unauthorized_and_null_errors_return_tool_error() {
-        for (body, expected_snippet) in [
-            (json!({ "error": "unauthorized" }), "unauthorized"),
-            (json!({ "data": null, "errors": null }), "\"errors\":null"),
-        ] {
-            let mut server = mockito::Server::new_async().await;
-            let url = Url::parse(server.url().as_str()).unwrap();
-            let mock = server
-                .mock("POST", "/")
-                .with_status(401)
-                .with_header("content-type", "application/json")
-                .with_body(body.to_string())
-                .expect(1)
-                .create_async()
-                .await;
+    async fn non_2xx_unauthorized_and_null_errors_return_tool_error(
+        #[case] status: usize,
+        #[case] expected_status: &str,
+        #[case] body: Value,
+        #[case] expected_snippet: &str,
+    ) {
+        let mut server = mockito::Server::new_async().await;
+        let url = Url::parse(server.url().as_str()).unwrap();
+        let mock = server
+            .mock("POST", "/")
+            .with_status(status)
+            .with_header("content-type", "application/json")
+            .with_body(body.to_string())
+            .expect(1)
+            .create_async()
+            .await;
 
-            let result = TestExecutable {}
-                .execute(Request {
-                    input: json!({}),
-                    endpoint: &url,
-                    headers: &HeaderMap::new(),
-                })
-                .await
-                .unwrap();
+        let result = TestExecutable {}
+            .execute(Request {
+                input: json!({}),
+                endpoint: &url,
+                headers: &HeaderMap::new(),
+            })
+            .await
+            .unwrap();
 
-            mock.assert();
-            assert_eq!(result.is_error, Some(true));
-            assert!(result.structured_content.is_none());
-            let ContentBlock::Text(text) = &result.content[0] else {
-                panic!("Expected text content");
-            };
-            assert!(
-                text.text.contains("401 Unauthorized"),
-                "error text should include HTTP status: {}",
-                text.text
-            );
-            assert!(
-                text.text.contains(expected_snippet),
-                "error text should include response body: {}",
-                text.text
-            );
-        }
+        mock.assert();
+        assert_eq!(result.is_error, Some(true));
+        let msg = result
+            .structured_content
+            .as_ref()
+            .and_then(|v| v["errors"][0]["message"].as_str())
+            .expect("expected GraphQL-shaped structured_content");
+        assert!(
+            msg.contains(expected_status),
+            "error message should include HTTP status: {msg}"
+        );
+        assert!(
+            msg.contains(expected_snippet),
+            "error message should include response body: {msg}"
+        );
     }
 
+    #[rstest::rstest]
+    #[case(400, json!({ "errors": [{ "message": "Syntax Error" }] }))]
+    #[case(500, json!({ "data": null, "errors": [{ "message": "Internal error" }] }))]
     #[tokio::test]
-    async fn non_2xx_graphql_json_with_errors_preserves_structured_error() {
-        for (status, body) in [
-            (400, json!({ "errors": [{ "message": "Syntax Error" }] })),
-            (
-                500,
-                json!({ "data": null, "errors": [{ "message": "Internal error" }] }),
-            ),
-        ] {
-            let mut server = mockito::Server::new_async().await;
-            let url = Url::parse(server.url().as_str()).unwrap();
-            let mock = server
-                .mock("POST", "/")
-                .with_status(status)
-                .with_header("content-type", "application/json")
-                .with_body(body.to_string())
-                .expect(1)
-                .create_async()
-                .await;
+    async fn non_2xx_graphql_json_with_errors_preserves_structured_error(
+        #[case] status: usize,
+        #[case] body: Value,
+    ) {
+        let mut server = mockito::Server::new_async().await;
+        let url = Url::parse(server.url().as_str()).unwrap();
+        let mock = server
+            .mock("POST", "/")
+            .with_status(status)
+            .with_header("content-type", "application/json")
+            .with_body(body.to_string())
+            .expect(1)
+            .create_async()
+            .await;
 
-            let result = TestExecutable {}
-                .execute(Request {
-                    input: json!({}),
-                    endpoint: &url,
-                    headers: &HeaderMap::new(),
-                })
-                .await
-                .unwrap();
+        let result = TestExecutable {}
+            .execute(Request {
+                input: json!({}),
+                endpoint: &url,
+                headers: &HeaderMap::new(),
+            })
+            .await
+            .unwrap();
 
-            mock.assert();
-            assert_eq!(result.is_error, Some(true));
-            assert_eq!(result.structured_content, Some(body));
-        }
+        mock.assert();
+        assert_eq!(result.is_error, Some(true));
+        assert_eq!(result.structured_content, Some(body));
     }
 
     #[tokio::test]
@@ -869,14 +871,14 @@ mod test {
 
         mock.assert();
         assert_eq!(result.is_error, Some(true));
-        assert!(result.structured_content.is_none());
-        let ContentBlock::Text(text) = &result.content[0] else {
-            panic!("Expected text content");
-        };
+        let msg = result
+            .structured_content
+            .as_ref()
+            .and_then(|v| v["errors"][0]["message"].as_str())
+            .expect("expected GraphQL-shaped structured_content");
         assert!(
-            text.text.contains("503 Service Unavailable"),
-            "error text should include HTTP status: {}",
-            text.text
+            msg.contains("503 Service Unavailable"),
+            "error message should include HTTP status: {msg}"
         );
     }
 
@@ -925,20 +927,19 @@ mod test {
 
         mock.assert();
         assert_eq!(result.is_error, Some(true));
-        assert!(result.structured_content.is_none());
         assert!(result.meta.is_none());
-        let ContentBlock::Text(text) = &result.content[0] else {
-            panic!("Expected text content");
-        };
+        let msg = result
+            .structured_content
+            .as_ref()
+            .and_then(|v| v["errors"][0]["message"].as_str())
+            .expect("expected GraphQL-shaped structured_content");
         assert!(
-            text.text.contains("500 Internal Server Error"),
-            "error text should include HTTP status: {}",
-            text.text
+            msg.contains("500 Internal Server Error"),
+            "error message should include HTTP status: {msg}"
         );
         assert!(
-            !text.text.contains("supersecret-pii"),
-            "error text leaked @private value: {}",
-            text.text
+            !msg.contains("supersecret-pii"),
+            "error message leaked @private value: {msg}"
         );
     }
 }
