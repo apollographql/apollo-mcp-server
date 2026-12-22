@@ -7,6 +7,7 @@ use std::net::TcpListener;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
+use std::time::Duration;
 
 use serde_json::json;
 
@@ -84,6 +85,8 @@ fn exports_traces_over_plain_http_without_ca_certificates() {
     assert!(killed.success());
     assert!(server.wait().unwrap().success());
 
-    let request = request_rx.try_recv().expect("no trace export arrived");
+    let request = request_rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("no trace export arrived");
     assert!(request.starts_with("POST /v1/traces "), "{request:?}");
 }

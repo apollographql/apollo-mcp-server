@@ -103,13 +103,13 @@ pub enum TlsConfigError {
     },
     #[error("No certificates found in CA certificate file {path}")]
     CertificateMissing { path: PathBuf },
-    #[error("Failed to parse CA certificate from {path}: {}", error_chain(source))]
+    #[error("Failed to parse CA certificate from {path}: {}", error_chain(cause))]
     CertificateParse {
         path: PathBuf,
-        source: reqwest::Error,
+        cause: reqwest::Error,
     },
     #[error("Failed to build HTTP client: {}", error_chain(.0))]
-    ClientBuild(#[source] reqwest::Error),
+    ClientBuild(reqwest::Error),
     #[error("Auth server URL at index {index} ({url}) has no host")]
     ServerUrlMissingHost { index: usize, url: String },
     #[error("Resource URL has non-HTTP(S) scheme '{scheme}': {url}")]
@@ -139,12 +139,12 @@ impl TlsConfig {
     /// Builds the client. Malformed certificates are only detected here, because
     /// reading the file decodes the PEM without looking inside.
     fn build(&self, builder: reqwest::ClientBuilder) -> Result<reqwest::Client, TlsConfigError> {
-        builder.build().map_err(|source| match &self.ca_cert {
+        builder.build().map_err(|cause| match &self.ca_cert {
             Some(path) => TlsConfigError::CertificateParse {
                 path: path.clone(),
-                source,
+                cause,
             },
-            None => TlsConfigError::ClientBuild(source),
+            None => TlsConfigError::ClientBuild(cause),
         })
     }
 
@@ -161,10 +161,10 @@ impl TlsConfig {
                     path: ca_cert_path.clone(),
                     source: e,
                 })?;
-            let certs = reqwest::Certificate::from_pem_bundle(&cert_bytes).map_err(|source| {
+            let certs = reqwest::Certificate::from_pem_bundle(&cert_bytes).map_err(|cause| {
                 TlsConfigError::CertificateParse {
                     path: ca_cert_path.clone(),
-                    source,
+                    cause,
                 }
             })?;
             if certs.is_empty() {
@@ -1993,12 +1993,13 @@ emyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=
             };
             let error = config.build_client(HeaderMap::new()).unwrap_err();
 
-            let TlsConfigError::CertificateParse { path, source } = &error else {
+            let TlsConfigError::CertificateParse { path, cause } = &error else {
                 panic!("expected CertificateParse, got {error:?}");
             };
             assert_eq!(path, temp_file.path());
-            let cause = source.source().expect("reqwest reports the cause");
-            assert!(error.to_string().contains(&cause.to_string()));
+            let root_cause = cause.source().expect("reqwest reports the cause");
+            assert!(error.to_string().contains(&root_cause.to_string()));
+            assert!(error.source().is_none(), "causes would print twice");
         }
 
         #[tokio::test]
