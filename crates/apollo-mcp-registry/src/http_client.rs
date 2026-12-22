@@ -1,7 +1,7 @@
 //! HTTP clients that also work on hosts without CA certificates.
 
 use std::error::Error;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Once};
 
 use reqwest::{Client, ClientBuilder};
 
@@ -22,9 +22,12 @@ pub fn client_builder() -> ClientBuilder {
     match &*SYSTEM_CA_ERROR {
         None => Client::builder(),
         Some(error) => {
-            tracing::warn!(
-                "HTTPS requests that rely on the system's CA certificates will fail: {error}"
-            );
+            static WARNED: Once = Once::new();
+            WARNED.call_once(|| {
+                tracing::warn!(
+                    "HTTPS requests that rely on the system's CA certificates will fail: {error}"
+                );
+            });
             Client::builder().tls_certs_only([])
         }
     }
