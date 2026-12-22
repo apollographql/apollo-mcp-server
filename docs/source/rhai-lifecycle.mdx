@@ -180,6 +180,7 @@ fn on_execute_graphql_operation(ctx) {
 - Throwing a non-map value (for example, a plain string) returns a generic internal error. The thrown value is logged server-side but not sent to the client.
 - Throwing a map from a function that the hook calls, including a function in an imported module, returns a generic internal error. Only a map thrown in the hook's own body reaches the client.
 - Errors thrown by built-in functions, such as `.wait()` on a failed [`Http`](/apollo-mcp-server/rhai-functions#http) request, are plain strings and return a generic internal error.
+- Internal errors count towards the [readiness check](/apollo-mcp-server/health-checks#probes), and `INVALID_REQUEST` errors don't. Use `INVALID_REQUEST` when the client caused the failure.
 
 <Caution>
 
