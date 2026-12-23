@@ -177,8 +177,8 @@ fn nest_app_tool_result(
         if let Some(ref restricted) = prefetch_result.structured_content {
             restricted_prefetch.insert(prefetch_id.clone(), restricted.clone());
         } else if prefetch_result.is_error == Some(true) {
-            // Text-only errors (e.g. non-2xx HTTP responses) carry no structured
-            // content, so keep their message in GraphQL error shape for the UI.
+            // Text-only errors (e.g. a 2xx response that is not valid JSON) carry no
+            // structured content, so keep their message in GraphQL error shape for the UI.
             let message = prefetch_result
                 .content
                 .iter()
@@ -1131,7 +1131,7 @@ mod tests {
         let mut result = CallToolResult::success(vec![]);
         result.structured_content = Some(primary_data.clone());
 
-        let message = r#"GraphQL request failed with HTTP status 502 Bad Gateway: {"message":"upstream proxy timeout"}"#;
+        let message = "Failed to read GraphQL response body: expected value at line 1 column 1";
         let prefetch_result = CallToolResult::error(vec![ContentBlock::text(message)]);
 
         let nested = nest_app_tool_result(
@@ -1150,6 +1150,31 @@ mod tests {
 
         let meta = nested.meta.unwrap();
         assert!(meta.get("structuredContent").is_none());
+    }
+
+    #[test]
+    fn nest_app_tool_result_keeps_prefetch_when_primary_fails() {
+        let primary_error = json!({"errors": [{"message": "GraphQL request failed with HTTP status 502 Bad Gateway"}]});
+        let prefetch_data = json!({"data": {"x": 1}});
+
+        let mut prefetch_result = CallToolResult::success(vec![]);
+        prefetch_result.structured_content = Some(prefetch_data.clone());
+
+        let nested = nest_app_tool_result(
+            CallToolResult::structured_error(primary_error.clone()),
+            "MyTool",
+            vec![("pf1".into(), prefetch_result)],
+            None,
+        );
+
+        assert_eq!(nested.is_error, Some(true));
+        let sc = nested.structured_content.unwrap();
+        assert_eq!(sc.get("result").unwrap(), &primary_error);
+        assert_eq!(sc.get("toolName").unwrap(), "MyTool");
+        assert_eq!(
+            sc.get("prefetch").unwrap().get("pf1").unwrap(),
+            &prefetch_data
+        );
     }
 
     #[test]
