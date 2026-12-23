@@ -176,6 +176,19 @@ fn nest_app_tool_result(
         let prefetch_full = take_full_result(prefetch_result);
         if let Some(ref restricted) = prefetch_result.structured_content {
             restricted_prefetch.insert(prefetch_id.clone(), restricted.clone());
+        } else if prefetch_result.is_error == Some(true) {
+            // Text-only errors (e.g. a 2xx response that is not valid JSON) carry no
+            // structured content, so keep their message in GraphQL error shape for the UI.
+            let message = prefetch_result
+                .content
+                .iter()
+                .filter_map(|block| block.as_text().map(|text| text.text.as_str()))
+                .collect::<Vec<_>>()
+                .join("\n");
+            restricted_prefetch.insert(
+                prefetch_id.clone(),
+                json!({"errors": [{"message": message}]}),
+            );
         }
         if let Some(full) = prefetch_full {
             let prefetch_has_private = prefetch_result
@@ -1109,6 +1122,124 @@ mod tests {
             meta_sc.get("prefetch").unwrap().get("pf1").unwrap(),
             &full_prefetch
         );
+    }
+
+    #[test]
+    fn nest_app_tool_result_keeps_text_only_prefetch_error() {
+        let primary_data = json!({"data": {"fieldA": "a"}});
+
+        let mut result = CallToolResult::success(vec![]);
+        result.structured_content = Some(primary_data.clone());
+
+        let message = "Failed to read GraphQL response body: error decoding response body";
+        let prefetch_result = CallToolResult::error(vec![ContentBlock::text(message)]);
+
+        let nested = nest_app_tool_result(
+            result,
+            "MyTool",
+            vec![("pf1".into(), prefetch_result)],
+            None,
+        );
+
+        let sc = nested.structured_content.unwrap();
+        assert_eq!(sc.get("result").unwrap(), &primary_data);
+        assert_eq!(
+            sc.get("prefetch").unwrap().get("pf1").unwrap(),
+            &json!({"errors": [{"message": message}]})
+        );
+
+        let meta = nested.meta.unwrap();
+        assert!(meta.get("structuredContent").is_none());
+    }
+
+    #[tokio::test]
+    async fn find_and_execute_app_tool_keeps_prefetch_when_primary_returns_non_2xx() {
+        let schema = Schema::parse("type Query { id: String, name: String }", "schema.graphql")
+            .unwrap()
+            .validate()
+            .unwrap();
+        let operation = |query: &str| {
+            Arc::new(
+                RawOperation::from((query.to_string(), None))
+                    .into_operation(
+                        &schema,
+                        None,
+                        MutationMode::All,
+                        false,
+                        false,
+                        true,
+                        &HashMap::new(),
+                        &HashMap::new(),
+                        &HashMap::new(),
+                    )
+                    .unwrap()
+                    .unwrap(),
+            )
+        };
+
+        let app = App {
+            name: "MyApp".to_string(),
+            description: None,
+            resource: AppResource::Single(AppResourceSource::Local("test".to_string())),
+            csp_settings: None,
+            widget_settings: None,
+            uri: "ui://MyApp".parse().unwrap(),
+            tools: vec![AppTool {
+                operation: operation("query GetId { id }"),
+                labels: AppLabels::default(),
+                tool: Tool::new("GetId", "a description", JsonObject::new()),
+                extra_outputs: None,
+            }],
+            prefetch_operations: vec![PrefetchOperation {
+                operation: operation("query GetName { name }"),
+                prefetch_id: "pf1".to_string(),
+            }],
+        };
+
+        let mut server = mockito::Server::new_async().await;
+        let primary_mock = server
+            .mock("POST", "/")
+            .match_body(mockito::Matcher::Regex("GetId".to_string()))
+            .with_status(502)
+            .with_header("Content-Type", "text/html")
+            .with_body("<html>Bad Gateway</html>")
+            .expect(1)
+            .create_async()
+            .await;
+        let prefetch_mock = server
+            .mock("POST", "/")
+            .match_body(mockito::Matcher::Regex("GetName".to_string()))
+            .with_header("Content-Type", "application/json")
+            .with_body(r#"{"data": {"name": "Ada"}}"#)
+            .expect(1)
+            .create_async()
+            .await;
+
+        let result = find_and_execute_app_tool(
+            &[app],
+            "MyApp",
+            "GetId",
+            &HeaderMap::new(),
+            None,
+            &server.url().parse().unwrap(),
+            &SharedRhaiEngine::new("rhai"),
+            None,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+
+        primary_mock.assert();
+        prefetch_mock.assert();
+        assert_eq!(result.is_error, Some(true));
+        let content = result.structured_content.unwrap();
+        let message = content["result"]["errors"][0]["message"].as_str().unwrap();
+        assert!(
+            message.contains("502 Bad Gateway"),
+            "error message should include HTTP status: {message}"
+        );
+        assert_eq!(content["toolName"], "GetId");
+        assert_eq!(content["prefetch"]["pf1"]["data"]["name"], "Ada");
     }
 
     #[test]

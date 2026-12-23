@@ -58,7 +58,9 @@ Some failures occur before or around the GraphQL request itself. The server also
 
 - Ensure the tool input matches the operation's input schema.
 - MCP server could not reach the GraphQL endpoint due to a network or DNS failure.
-- The GraphQL endpoint returned a body that is not valid JSON.
+- The GraphQL endpoint returned a 2xx response with a body that is not valid JSON.
+
+A non-2xx HTTP response without a GraphQL `errors` payload (for example, a 401 or 502 from a gateway or proxy) is also a tool execution error, but it keeps the GraphQL error shape. The error message contains the HTTP status and either the response body (without `@private` fields) or a decoding error if the body is not valid JSON. If `structuredContent` isn't present, read the same error from the text `content`.
 
 ## Handling errors
 
