@@ -172,7 +172,7 @@ dependencies = [
 
 [[package]]
 name = "apollo-mcp-registry"
-version = "2.4.0"
+version = "2.5.0"
 dependencies = [
  "derive_more",
  "educe",
@@ -201,7 +201,7 @@ dependencies = [
 
 [[package]]
 name = "apollo-mcp-rhai"
-version = "2.4.0"
+version = "2.5.0"
 dependencies = [
  "apollo-mcp-registry",
  "base64 0.23.0",
@@ -224,7 +224,7 @@ dependencies = [
 
 [[package]]
 name = "apollo-mcp-server"
-version = "2.4.0"
+version = "2.5.0"
 dependencies = [
  "anyhow",
  "apollo-compiler 2.0.0-beta.1",
@@ -323,7 +323,7 @@ dependencies = [
 
 [[package]]
 name = "apollo-schema-index"
-version = "2.4.0"
+version = "2.5.0"
 dependencies = [
  "apollo-compiler 2.0.0-beta.1",
  "enumset",

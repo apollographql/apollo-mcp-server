@@ -4,6 +4,125 @@ All notable changes to this project will be documented in this file.
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.5.0 (2026-12-23)
+
+### Features
+
+#### Add Base64 and leveled logging functions to Rhai scripts - @DaleSeo #974
+
+Rhai scripts can now encode and decode Base64 with `Base64::encode` and `Base64::decode`, for example to read the credentials in a `Basic` authorization header or the payload of a JWT. Both functions take an optional alphabet: `Base64::STANDARD` (the default), `Base64::STANDARD_NO_PAD`, `Base64::URL_SAFE`, or `Base64::URL_SAFE_NO_PAD`. `Base64::decode` throws if the input isn't valid Base64 or doesn't decode to UTF-8 text.
+
+Scripts can also log at a chosen level with `log_error`, `log_warn`, `log_info`, `log_debug`, and `log_trace`, instead of logging everything at `info` with `print`.
+
+```rhai
+fn on_execute_graphql_operation(ctx) {
+    let segments = ctx.incoming_request.headers["authorization"].split(".");
+    if segments.len() != 3 {
+        return;
+    }
+    try {
+        let payload = Base64::decode(segments[1], Base64::URL_SAFE_NO_PAD);
+        let claims = JSON::parse(payload);
+        log_debug(`request from ${claims.sub}`);
+    } catch (err) {
+        log_warn(`unreadable token payload: ${err}`);
+    }
+}
+```
+
+#### Use rustls for outgoing HTTPS and stop bundling OpenSSL - @DaleSeo #983
+
+The server now makes every outgoing HTTPS request with rustls. Before, it used OpenSSL on Linux, with a copy of OpenSSL 3.5.5 compiled into the binary, and the system TLS library on macOS and Windows. The binary no longer contains OpenSSL, so container scanners no longer report OpenSSL advisories such as CVE-2026-75803 for it.
+
+The server still checks certificates against the trust store of the operating system. On Linux it reads the system CA bundle, or the paths in `SSL_CERT_FILE` and `SSL_CERT_DIR` when they are set.
+
+Three things behave differently:
+
+- rustls connects only with TLS 1.2 or 1.3.
+- rustls is stricter than OpenSSL about malformed certificates, so a private CA or server certificate that OpenSSL accepted can now fail. If a connection that worked before fails after you upgrade, look at the certificate first.
+- `transport.auth.tls.ca_cert` now trusts every certificate in the file. Before, the server trusted only the first one on Linux, and refused to start on macOS when the file had more than one.
+
+#### Ignore headers saved with an operation - @gocamille #969
+
+The server no longer sends headers saved with an operation in a GraphOS operation collection. Before, a saved header replaced any header with the same name that the server sent, including `Authorization`, `Cookie`, and API key headers. When an operation with saved headers loads, the server now logs a warning that names the operation and the headers it ignored.
+
+An operation that relied on a saved header sends without it after you upgrade. To send a header with every request, set it in the config file instead:
+
+```yaml
+headers:
+  Authorization: "Bearer ${env.GRAPHQL_TOKEN}"
+  x-tenant: acme
+```
+
+When `transport.auth` passes the client's validated token through, that token replaces a static `Authorization` header. To send a different header for each operation, set it in an `on_execute_graphql_operation` hook.
+
+#### Improve the relevance of `search` results - @DaleSeo #975
+
+The `search` tool returned 5 paths, and a type could take up to 3 of them. So a few common types could fill every slot and hide the type the model was looking for. Now the tool ranks results like this:
+
+1. If a field of a root type such as `Query` or `Mutation` has the same name as a search term (case is ignored), the path through that field ranks first. For example, the term `moderatePost` puts `Mutation -> moderatePost -> ModeratePostPayload` at the top.
+2. Types that match more search terms rank above types that match fewer. A root type such as `Query` on its own ranks last, because it leads to no specific type.
+3. Among types that match the same number of terms, each type gets one path before any type gets a second one.
+
+The tool now rejects a call with more than 50 search terms.
+
+Two new options set the size of the results:
+
+```yaml
+introspection:
+  search:
+    enabled: true
+    max_results: 5 # paths to matching types in each result
+    max_paths_per_type: 3 # paths to each matching type
+```
+
+#### Validate opaque access tokens with token introspection - @DaleSeo #966
+
+The new `transport.auth.introspection` option validates opaque access tokens with OAuth 2.0 Token Introspection (RFC 7662), for authorization servers that don't issue JWTs, such as Okta's org authorization server. The introspection endpoint comes from the authorization server's metadata, so `servers` must list exactly one server. The response must be active and have a `sub`, and it goes through the same audience, issuer, and scope checks as a JWT. Active results are cached for up to 60 seconds, never past the token's `exp`.
+
+```yaml
+transport:
+  type: streamable_http
+  auth:
+    servers:
+      - https://idp.example.com/oauth2
+    audiences:
+      - mcp-server
+    resource: https://mcp.example.com/mcp
+    introspection:
+      client_id: ${env.INTROSPECTION_CLIENT_ID}
+      client_secret: ${env.INTROSPECTION_CLIENT_SECRET}
+```
+
+#### Advertise icons for tools - @DaleSeo #962
+
+The new `overrides.icons` option maps an MCP tool name to a list of icons. The server returns them in the tool's `icons` field in `tools/list`, so clients that support icons can show one next to the tool. Each icon takes the same `src`, `mime_type`, `sizes` and `theme` fields as `server_info.icons`.
+
+```yaml
+overrides:
+  icons:
+    GetAlerts:
+      - src: "https://example.com/icons/alerts.svg"
+        mime_type: "image/svg+xml"
+        sizes: ["any"]
+```
+
+### Fixes
+
+#### Refer to Cursor as Grok Build (Cursor) in docs - @mabuyo #973
+
+Cursor is now Grok Build. The quickstart and the example config comment now say "Grok Build (Cursor)".
+
+#### Allow `data: null` and `errors: null` in `outputSchema` - @DaleSeo #960
+
+With `overrides.enable_output_schema: true`, the generated `outputSchema` typed the response's `data` member as an object. GraphQL returns `"data": null` when an error propagates to the root field, and the server forwards that response as an error result with `structuredContent`. Clients that validate error results against `outputSchema`, such as the official TypeScript SDK, rejected it. `data` is now `anyOf` the selection's object schema and `null`.
+
+The same applied to successful responses carrying `"errors": null`, which some GraphQL servers send and the server already treats as success. `errors` now also accepts `null`.
+
+#### Publish SHA-256 checksums with each release - @DaleSeo #964
+
+Each GitHub release now includes a `sha256sums.txt` asset that lists the SHA-256 checksum of every other release asset. To verify a download, run `sha256sum --check --ignore-missing sha256sums.txt` in the folder that has the downloaded files and `sha256sums.txt`.
+
 ## 2.4.0 (2026-12-08)
 
 ### Features
