@@ -54,10 +54,9 @@ opentelemetry_sdk = { version = "0.32.1", features = [
 regex = "1.13.2"
 reqwest-middleware = "0.5.2"
 reqwest-tracing = { version = "0.7.1", features = ["opentelemetry_0_32"] }
-reqwest.workspace = true
+reqwest = { workspace = true, features = ["blocking"] }
 secrecy.workspace = true
 sha2 = "0.10.9"
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rmcp.workspace = true
 schemars = { version = "1.2.3", features = ["url2"] }
 serde.workspace = true
@@ -90,10 +89,12 @@ log = "0.4"
 mockito = "1.7.2"
 opentelemetry_sdk = { version = "0.32.1", features = ["testing"] }
 proptest = "1"
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
 rstest.workspace = true
 yaml_serde = "0.10.7"
 sse-stream = "0.3.0"
 tokio = { workspace = true, features = ["test-util"] }
+tokio-rustls = { version = "0.26.6", default-features = false }
 tower = "0.5.3"
 tracing-test = "0.2.6"
 

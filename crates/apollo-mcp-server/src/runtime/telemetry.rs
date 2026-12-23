@@ -4,6 +4,7 @@ use crate::runtime::Config;
 use crate::runtime::filtering_exporter::FilteringExporter;
 use crate::runtime::logging::{ConsoleStream, Logging};
 use crate::runtime::telemetry::sampler::SamplerOption;
+use apollo_mcp_registry::http_client::has_system_ca_certificates;
 use apollo_mcp_server::generated::telemetry::TelemetryAttribute;
 use apollo_mcp_server::server::{
     MCP_SERVER_OPERATION_DURATION, MCP_SERVER_OPERATION_DURATION_KEYS, w3c_text_map_propagator,
@@ -402,6 +403,42 @@ fn warn_resource_conflicts(conflicts: &[ResourceConflict]) {
     }
 }
 
+/// Replaces the exporter's default client on a host without CA certificates,
+/// where building the default one panics.
+fn with_usable_http_client<B: WithHttpConfig>(
+    builder: B,
+    signal_timeout_var: &str,
+) -> Result<B, anyhow::Error> {
+    if has_system_ca_certificates() {
+        return Ok(builder);
+    }
+    let timeout = otlp_timeout(signal_timeout_var);
+    // A blocking client can't be built on a thread that runs a Tokio runtime.
+    let client = std::thread::spawn(move || {
+        reqwest::blocking::Client::builder()
+            .tls_certs_only([])
+            .timeout(timeout)
+            .build()
+    })
+    .join()
+    .map_err(|_| anyhow::anyhow!("Failed to build the OTLP HTTP client"))??;
+    Ok(builder.with_http_client(client))
+}
+
+/// The exporter applies its timeout variables only to a client that it builds itself.
+fn otlp_timeout(signal_timeout_var: &str) -> Duration {
+    [
+        signal_timeout_var,
+        opentelemetry_otlp::OTEL_EXPORTER_OTLP_TIMEOUT,
+    ]
+    .into_iter()
+    .find_map(|name| std::env::var(name).ok()?.parse().ok())
+    .map_or(
+        opentelemetry_otlp::OTEL_EXPORTER_OTLP_TIMEOUT_DEFAULT,
+        Duration::from_millis,
+    )
+}
+
 fn init_meter_provider(
     telemetry: &Telemetry,
     resource: Resource,
@@ -432,12 +469,14 @@ fn init_meter_provider(
             endpoint,
             temporality,
             headers,
-        } => opentelemetry_otlp::MetricExporter::builder()
-            .with_http()
-            .with_endpoint(endpoint)
-            .with_temporality(temporality.into())
-            .with_headers(headers.clone())
-            .build()?,
+        } => with_usable_http_client(
+            opentelemetry_otlp::MetricExporter::builder().with_http(),
+            opentelemetry_otlp::OTEL_EXPORTER_OTLP_METRICS_TIMEOUT,
+        )?
+        .with_endpoint(endpoint)
+        .with_temporality(temporality.into())
+        .with_headers(headers.clone())
+        .build()?,
     };
 
     let omitted_attributes: HashSet<TelemetryAttribute> = metrics_exporters
@@ -522,11 +561,13 @@ fn init_tracer_provider(
             .build()?,
         TraceTelemetryExporter::HttpProtobuf {
             endpoint, headers, ..
-        } => opentelemetry_otlp::SpanExporter::builder()
-            .with_http()
-            .with_endpoint(endpoint)
-            .with_headers(headers.clone())
-            .build()?,
+        } => with_usable_http_client(
+            opentelemetry_otlp::SpanExporter::builder().with_http(),
+            opentelemetry_otlp::OTEL_EXPORTER_OTLP_TRACES_TIMEOUT,
+        )?
+        .with_endpoint(endpoint)
+        .with_headers(headers.clone())
+        .build()?,
     };
 
     let sampler = tracer_exporters.map_or_else(
@@ -1424,6 +1465,30 @@ mod tests {
                     configured: "ours".to_string(),
                     detected: "env".to_string(),
                 }]
+            );
+            Ok(())
+        });
+    }
+
+    #[rstest]
+    #[case::signal_wins(&[("OTEL_EXPORTER_OTLP_TRACES_TIMEOUT", "3000"), ("OTEL_EXPORTER_OTLP_TIMEOUT", "2000")], 3000)]
+    #[case::general(&[("OTEL_EXPORTER_OTLP_TIMEOUT", "2000")], 2000)]
+    #[case::invalid_signal_falls_back(&[("OTEL_EXPORTER_OTLP_TRACES_TIMEOUT", "soon"), ("OTEL_EXPORTER_OTLP_TIMEOUT", "2000")], 2000)]
+    #[case::default(&[], 10000)]
+    fn otlp_timeout_follows_the_exporter_variables(
+        #[case] env: &[(&str, &str)],
+        #[case] expected_millis: u64,
+    ) {
+        figment::Jail::expect_with(|jail| {
+            jail.set_env("OTEL_EXPORTER_OTLP_TRACES_TIMEOUT", "");
+            jail.set_env("OTEL_EXPORTER_OTLP_TIMEOUT", "");
+            for (name, value) in env {
+                jail.set_env(name, value);
+            }
+
+            assert_eq!(
+                otlp_timeout("OTEL_EXPORTER_OTLP_TRACES_TIMEOUT"),
+                Duration::from_millis(expected_millis)
             );
             Ok(())
         });

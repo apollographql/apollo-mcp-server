@@ -8,6 +8,7 @@ rust-version.workspace = true
 version.workspace = true
 
 [dependencies]
+apollo-mcp-registry.workspace = true
 base64 = "0.23"
 hex = "0.4.3"
 http = "1.6.0"

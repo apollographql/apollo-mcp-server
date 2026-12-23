@@ -199,7 +199,7 @@ impl SchemaSource {
 // It will try each url in order until it finds one that works.
 #[allow(clippy::unwrap_used)] // TODO - existing unwrap from router code
 async fn fetch_supergraph_from_first_viable_url(urls: &[Url]) -> Option<SchemaState> {
-    let Ok(client) = reqwest::Client::builder()
+    let Ok(client) = crate::http_client::client_builder()
         .no_gzip()
         .timeout(Duration::from_secs(10))
         .build()

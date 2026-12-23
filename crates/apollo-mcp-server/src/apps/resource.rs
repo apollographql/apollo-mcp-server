@@ -1,3 +1,4 @@
+use apollo_mcp_registry::http_client::client_builder;
 use rmcp::ErrorData;
 use rmcp::model::{MetaObject, Resource, ResourceContents};
 use serde_json::{Value, json};
@@ -70,16 +71,19 @@ pub(crate) async fn get_app_resource(
     let (text, origin) = match resource_source {
         AppResourceSource::Local(contents) => (contents.clone(), ResourceOrigin::Local),
         AppResourceSource::Remote(url) => {
-            let response = reqwest::Client::new()
+            let fetch_error = |err: reqwest::Error| {
+                ErrorData::resource_not_found(
+                    format!("Failed to fetch resource from {url}: {err}"),
+                    None,
+                )
+            };
+            let response = client_builder()
+                .build()
+                .map_err(fetch_error)?
                 .get(url.clone())
                 .send()
                 .await
-                .map_err(|err| {
-                    ErrorData::resource_not_found(
-                        format!("Failed to fetch resource from {}: {err}", url),
-                        None,
-                    )
-                })?;
+                .map_err(fetch_error)?;
 
             if !response.status().is_success() {
                 return Err(ErrorData::resource_not_found(
