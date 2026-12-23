@@ -46,10 +46,10 @@ pub struct Health {
 #[serde(deny_unknown_fields)]
 #[serde(default)]
 pub struct ReadinessIntervalConfig {
-    #[serde(deserialize_with = "humantime_serde::deserialize", default)]
+    #[serde(deserialize_with = "humantime_serde::deserialize")]
     #[serde(serialize_with = "humantime_serde::serialize")]
-    #[schemars(with = "Option<String>", default)]
-    /// The sampling interval (default: 5s)
+    #[schemars(with = "String")]
+    /// The sampling interval (default: 5s). When the health check starts, it treats zero as the default and logs a warning.
     pub sampling: Duration,
 
     #[serde(deserialize_with = "humantime_serde::deserialize")]
@@ -143,12 +143,20 @@ pub struct HealthCheck {
 }
 
 impl HealthCheck {
-    pub fn new(config: HealthCheckConfig) -> Self {
+    pub fn new(mut config: HealthCheckConfig) -> Self {
         let live = Arc::new(AtomicBool::new(true)); // Start as live
         let ready = Arc::new(AtomicBool::new(true)); // Start as ready
         let rejected = Arc::new(AtomicUsize::new(0));
 
         let allowed = config.readiness.allowed;
+        // A timer can't tick at a zero period, so fall back to the default
+        if config.readiness.interval.sampling.is_zero() {
+            let default_sampling = ReadinessIntervalConfig::default().sampling;
+            tracing::warn!(
+                "health_check.readiness.interval.sampling must be greater than zero, using the default of {default_sampling:?}"
+            );
+            config.readiness.interval.sampling = default_sampling;
+        }
         let sampling_interval = config.readiness.interval.sampling;
         let recovery_interval = config
             .readiness
@@ -488,6 +496,95 @@ mod tests {
             let res = app.oneshot(req).await.unwrap();
 
             assert_eq!(res.status(), StatusCode::NOT_FOUND);
+        }
+    }
+
+    mod interval_config {
+        use super::*;
+
+        #[test]
+        fn sampling_defaults_to_five_seconds_when_only_unready_is_set() {
+            let config: ReadinessIntervalConfig =
+                serde_json::from_value(json!({ "unready": "30s" })).unwrap();
+
+            assert_eq!(config.sampling, Duration::from_secs(5));
+            assert_eq!(config.unready, Some(Duration::from_secs(30)));
+        }
+
+        #[test]
+        fn explicit_sampling_is_used() {
+            let config: ReadinessIntervalConfig =
+                serde_json::from_value(json!({ "sampling": "250ms" })).unwrap();
+
+            assert_eq!(config.sampling, Duration::from_millis(250));
+        }
+
+        #[test]
+        fn schema_describes_sampling_as_a_string_defaulting_to_five_seconds() {
+            let schema = schemars::schema_for!(ReadinessIntervalConfig).to_value();
+            let sampling = &schema["properties"]["sampling"];
+
+            assert_eq!(sampling["type"], "string");
+            assert_eq!(sampling["default"], "5s");
+        }
+    }
+
+    mod zero_sampling {
+        use super::*;
+        use tracing_test::traced_test;
+
+        #[tokio::test(start_paused = true)]
+        async fn falls_back_to_the_default_interval() {
+            let mut config = HealthCheckConfig::default();
+            config.readiness.allowed = 2;
+            config.readiness.interval.sampling = Duration::ZERO;
+            let health_check = HealthCheck::new(config);
+
+            assert_eq!(
+                health_check.config().readiness.interval.sampling,
+                Duration::from_secs(5)
+            );
+
+            for _ in 0..3 {
+                health_check.record_rejection();
+            }
+            // Just past the default sampling interval of 5s
+            sleep(Duration::from_millis(5100)).await;
+            let (_, status) = health_check.get_health_state(Some("ready"));
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+
+            // The default unready interval is twice the corrected sampling interval (10s),
+            // so the server is still unready at 14.6s and ready again by 15.2s.
+            sleep(Duration::from_millis(9500)).await;
+            let (_, status) = health_check.get_health_state(Some("ready"));
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+            sleep(Duration::from_millis(600)).await;
+            let (_, status) = health_check.get_health_state(Some("ready"));
+            assert_eq!(status, StatusCode::OK);
+        }
+
+        #[traced_test]
+        #[tokio::test]
+        async fn serialized_zero_warns_and_preserves_unready() {
+            let config: HealthCheckConfig = serde_json::from_value(json!({
+                "readiness": { "interval": { "sampling": "0s", "unready": "30s" } }
+            }))
+            .unwrap();
+            let health_check = HealthCheck::new(config);
+
+            let interval = &health_check.config().readiness.interval;
+            assert_eq!(interval.sampling, Duration::from_secs(5));
+            assert_eq!(interval.unready, Some(Duration::from_secs(30)));
+            logs_assert(|lines: &[&str]| {
+                lines
+                    .iter()
+                    .any(|line| {
+                        line.contains("WARN")
+                            && line.contains("health_check.readiness.interval.sampling")
+                    })
+                    .then_some(())
+                    .ok_or_else(|| "expected a sampling warning".to_owned())
+            });
         }
     }
 }
