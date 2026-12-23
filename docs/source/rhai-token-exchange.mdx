@@ -133,6 +133,21 @@ fn on_execute_graphql_operation(ctx) {
             }
         } catch {}
         log_warn(`token exchange failed: status=${response.status} error=${error} trace_id=${ctx.trace_id}`);
+
+        // A 400 with one of these codes usually means the authorization server
+        // rejected the client's token, for example because it expired or was revoked.
+        // RFC 8693 uses `invalid_request` for this. The script also accepts
+        // `invalid_grant`, which RFC 6749 uses for an expired or revoked grant. Report
+        // either as a client error, which doesn't count towards readiness, so tokens
+        // rejected this way can't make an instance unready. Both codes can have other
+        // causes: see "Adapting the script".
+        if response.status == 400 && (error == "invalid_request" || error == "invalid_grant") {
+            throw #{
+                message: "The authorization server rejected the token. Sign in again.",
+                code: ErrorCode::INVALID_REQUEST
+            };
+        }
+
         throw #{
             message: "Token exchange failed",
             code: ErrorCode::INTERNAL_ERROR
@@ -170,6 +185,8 @@ fn on_execute_graphql_operation(ctx) {
 
 - **Request parameters:** Authorization servers differ in which optional parameters they accept, such as `audience`, `resource`, `scope`, and `requested_token_type`. Add or remove entries in the map passed to `form_encode` to match yours.
 - **Errors:** Throwing a map in the hook sends its `message` to the client. A map thrown from a helper function, such as `form_encode`, reaches the client as a generic `Internal error`, so keep `throw` statements in the hook. If the token endpoint can't be reached, `.wait()` throws a plain string, and the client receives a generic `Internal error`. The server logs the underlying error.
+- **Error codes and readiness:** Internal errors count towards the [readiness check](/apollo-mcp-server/health-checks#probes), and `INVALID_REQUEST` errors don't. The script uses `INVALID_REQUEST` only when the request has no bearer token or the authorization server answers 400 with `invalid_request` or `invalid_grant`, so a client with no token can't make an instance unready, and neither can one with an expired or revoked token, as long as your authorization server answers it with one of those codes. Everything else is an internal error, including a rejected client ID or secret, an unsupported grant type, `invalid_target` for the audience, a server error, a response that isn't JSON, or an unreachable token endpoint. An outage of a token endpoint that all your instances share can therefore make every instance unready at once.
+- **Misconfiguration:** A 400 with `invalid_request` or `invalid_grant` doesn't always mean the client's token is bad. RFC 8693 also requires `invalid_request` for a malformed request and for a token that the authorization server's policy rejects, such as one from an issuer it doesn't trust or one that your client isn't allowed to exchange. When the cause is your configuration, every tool call fails with a message telling the user to sign in again, which doesn't help, and the instances stay ready. If the logs show `error=invalid_request` or `error=invalid_grant` for every tool call, check the request parameters, and check at the authorization server that your client may exchange tokens and that it accepts the token's issuer.
 - **Secrets:** Never `print` or log the subject token, the exchanged token, the client secret, or the token endpoint's response body. The server writes `print` and `log_*` output to its logs, and an error response can echo back what the request sent. The script logs only standard OAuth error codes for this reason.
 
 ## Limitations

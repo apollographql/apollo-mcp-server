@@ -25,7 +25,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::time::Instant;
-use tracing::{debug, trace};
+use tokio_util::task::AbortOnDropHandle;
+use tracing::{info, trace, warn};
 
 /// Health status enumeration
 #[derive(Debug, Serialize)]
@@ -139,7 +140,8 @@ pub struct HealthCheck {
     live: Arc<AtomicBool>,
     ready: Arc<AtomicBool>,
     rejected: Arc<AtomicUsize>,
-    ticker: Arc<tokio::task::JoinHandle<()>>,
+    /// Held only so the sampling task is aborted when the last clone drops.
+    _ticker: Arc<AbortOnDropHandle<()>>,
 }
 
 impl HealthCheck {
@@ -165,13 +167,20 @@ impl HealthCheck {
                 let mut interval = tokio::time::interval_at(start, sampling_interval);
                 loop {
                     interval.tick().await;
-                    if my_rejected.load(Ordering::Relaxed) > allowed {
-                        debug!("Health check readiness threshold exceeded, marking as unready");
+                    // Take the count, so each sampling interval is judged on its own rejections
+                    let rejected = my_rejected.swap(0, Ordering::Relaxed);
+                    if rejected > allowed {
+                        warn!(
+                            rejected,
+                            allowed,
+                            "Health check readiness threshold exceeded, marking as unready"
+                        );
                         my_ready.store(false, Ordering::SeqCst);
                         tokio::time::sleep(recovery_interval).await;
+                        // Rejections during the unready period don't count towards the next one
                         my_rejected.store(0, Ordering::Relaxed);
                         my_ready.store(true, Ordering::SeqCst);
-                        debug!("Health check readiness restored");
+                        info!("Health check readiness restored");
                         break;
                     }
                 }
@@ -183,7 +192,7 @@ impl HealthCheck {
             live,
             ready,
             rejected,
-            ticker: Arc::new(ticker),
+            _ticker: Arc::new(AbortOnDropHandle::new(ticker)),
         }
     }
 
@@ -265,12 +274,6 @@ impl HealthCheck {
     }
 }
 
-impl Drop for HealthCheck {
-    fn drop(&mut self) {
-        self.ticker.abort();
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -311,6 +314,98 @@ mod tests {
         // Should be still live but unready now
         assert!(health_check.live.load(Ordering::SeqCst));
         assert!(!health_check.ready.load(Ordering::SeqCst));
+    }
+
+    fn quick_sampling_config() -> HealthCheckConfig {
+        let mut config = HealthCheckConfig::default();
+        config.readiness.allowed = 2;
+        config.readiness.interval.sampling = Duration::from_millis(50);
+        config.readiness.interval.unready = Some(Duration::from_millis(300));
+        config
+    }
+
+    // `readiness.allowed` is a limit per sampling interval, so rejections spread thinly over
+    // many intervals must not add up to an unready server.
+    mod per_interval_limit {
+        use super::*;
+
+        #[tokio::test(start_paused = true)]
+        async fn stays_ready_when_each_interval_is_within_allowed() {
+            let health_check = HealthCheck::new(quick_sampling_config());
+
+            // Two rejections (the limit) in each of four consecutive sampling intervals (50ms).
+            // Each wait ends after one new sample and before the following tick.
+            for _ in 0..4 {
+                for _ in 0..2 {
+                    health_check.record_rejection();
+                }
+                sleep(Duration::from_millis(60)).await;
+
+                let (_, status) = health_check.get_health_state(Some("ready"));
+                assert_eq!(status, StatusCode::OK);
+            }
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn discards_rejections_recorded_while_unready() {
+            let health_check = HealthCheck::new(quick_sampling_config());
+            let ready = || health_check.get_health_state(Some("ready")).1;
+
+            // Exceed the limit in the first interval: unready from 50ms until 350ms
+            for _ in 0..3 {
+                health_check.record_rejection();
+            }
+            sleep(Duration::from_millis(60)).await;
+            assert_eq!(ready(), StatusCode::SERVICE_UNAVAILABLE);
+
+            // More than allowed, but all during the unready period
+            for _ in 0..3 {
+                health_check.record_rejection();
+            }
+
+            // Ready again once the unready interval is over (360ms)
+            sleep(Duration::from_millis(300)).await;
+            assert_eq!(ready(), StatusCode::OK);
+
+            // The next sample (400ms) must not see the discarded rejections
+            sleep(Duration::from_millis(50)).await;
+            assert_eq!(ready(), StatusCode::OK);
+
+            // Sampling carries on, so a second outage is reported too
+            for _ in 0..3 {
+                health_check.record_rejection();
+            }
+            sleep(Duration::from_millis(50)).await;
+            assert_eq!(ready(), StatusCode::SERVICE_UNAVAILABLE);
+        }
+    }
+
+    mod sampler_lifetime {
+        use super::*;
+
+        // The sampling task must end with the last owner, or every `HealthCheck` the server
+        // builds (for example on a config reload) would leak a task.
+        #[tokio::test(start_paused = true)]
+        async fn ends_only_after_the_last_clone_is_dropped() {
+            let health_check = HealthCheck::new(quick_sampling_config());
+            let sampler = health_check._ticker.abort_handle();
+            let clone = health_check.clone();
+
+            drop(health_check);
+            // Give the runtime time to (wrongly) end the task
+            sleep(Duration::from_millis(200)).await;
+            assert!(!sampler.is_finished(), "a clone is still alive");
+
+            drop(clone);
+            // Poll in virtual time, so a slow abort fails the test instead of hanging it
+            for _ in 0..20 {
+                if sampler.is_finished() {
+                    return;
+                }
+                sleep(Duration::from_millis(10)).await;
+            }
+            panic!("the sampling task outlived every owner");
+        }
     }
 
     mod enable_router {
@@ -461,6 +556,36 @@ mod tests {
         use axum::{body::Body, http::Request};
         use http_body_util::BodyExt;
         use tower::ServiceExt;
+
+        // The server hands clones of the health check to the router and the transport and drops
+        // the original, so the probe must keep sampling what the surviving clones record.
+        #[tokio::test(start_paused = true)]
+        async fn samples_rejections_from_the_surviving_writer() {
+            let health_check = HealthCheck::new(quick_sampling_config());
+            let app = health_check.router();
+            let writer = health_check.clone();
+            drop(health_check);
+
+            let probe = || {
+                app.clone().oneshot(
+                    Request::builder()
+                        .uri("/health?ready")
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+            };
+            assert_eq!(probe().await.unwrap().status(), StatusCode::OK);
+            for _ in 0..3 {
+                writer.record_rejection();
+            }
+            sleep(Duration::from_millis(60)).await;
+            assert_eq!(
+                probe().await.unwrap().status(),
+                StatusCode::SERVICE_UNAVAILABLE
+            );
+            sleep(Duration::from_millis(300)).await;
+            assert_eq!(probe().await.unwrap().status(), StatusCode::OK);
+        }
 
         #[tokio::test]
         async fn serves_the_health_endpoint_standalone() {

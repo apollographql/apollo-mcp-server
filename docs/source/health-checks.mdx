@@ -58,7 +58,7 @@ The health check provides different responses based on query parameters:
 
 ### Probes
 
-The server tracks failed requests and automatically marks itself as unready if too many failures occur within a sampling interval:
+The server tracks rejected requests and automatically marks itself as unready if too many are rejected within a sampling interval. The server counts internal errors from tool execution. It ignores client errors, such as calls to unknown tools, and errors carried in tool results, including GraphQL errors and downstream connection failures. Internal errors from [Rhai hooks](/apollo-mcp-server/rhai-lifecycle#throw-behavior) count even when a client, or a service the hook calls, caused them. An outage of a service that every instance shares, such as a token endpoint, can therefore make every instance unready at once.
 
 - **Sampling interval**: How often the server checks the rejection count (default: 5 seconds)
 - **Allowed rejections**: Maximum failures allowed before becoming unready (default: 100)

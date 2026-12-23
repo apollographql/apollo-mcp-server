@@ -584,8 +584,11 @@ impl Running {
             }
         };
 
-        // Track errors for health check
-        if let (Err(_), Some(health_check)) = (&result, &self.health_check) {
+        // Only server errors count towards readiness: a client must not be able to take the
+        // server out of rotation by sending bad requests.
+        if let (Err(e), Some(health_check)) = (&result, &self.health_check)
+            && is_server_error(e.code)
+        {
             health_check.record_rejection();
         }
 
@@ -7089,6 +7092,9 @@ mod method_header_tests;
 
 #[cfg(test)]
 mod param_header_tests;
+
+#[cfg(test)]
+mod readiness_tests;
 
 #[cfg(test)]
 mod subscription_tests;
