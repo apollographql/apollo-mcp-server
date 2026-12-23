@@ -724,54 +724,12 @@ mod test {
         }
     }
 
-    #[tokio::test]
-    async fn non_2xx_json_without_errors_returns_tool_error() {
-        let mut server = mockito::Server::new_async().await;
-        let url = Url::parse(server.url().as_str()).unwrap();
-        let mock = server
-            .mock("POST", "/")
-            .with_status(502)
-            .with_header("content-type", "application/json")
-            .with_body(json!({ "message": "upstream proxy timeout" }).to_string())
-            .expect(1)
-            .create_async()
-            .await;
-
-        let result = TestExecutable {}
-            .execute(Request {
-                input: json!({}),
-                endpoint: &url,
-                headers: &HeaderMap::new(),
-            })
-            .await
-            .unwrap();
-
-        mock.assert();
-        assert_eq!(
-            result.is_error,
-            Some(true),
-            "HTTP 502 JSON without errors should be flagged as an error, got: {result:?}"
-        );
-        let msg = result
-            .structured_content
-            .as_ref()
-            .and_then(|v| v["errors"][0]["message"].as_str())
-            .expect("non-GraphQL HTTP 502 error should return GraphQL-shaped structured_content");
-        assert!(
-            msg.contains("502 Bad Gateway"),
-            "error message should include HTTP status: {msg}"
-        );
-        assert!(
-            msg.contains("upstream proxy timeout"),
-            "error message should include response body: {msg}"
-        );
-    }
-
     #[rstest::rstest]
+    #[case(502, "502 Bad Gateway", json!({ "message": "upstream proxy timeout" }), "upstream proxy timeout")]
     #[case(401, "401 Unauthorized", json!({ "error": "unauthorized" }), "unauthorized")]
     #[case(401, "401 Unauthorized", json!({ "data": null, "errors": null }), "\"errors\":null")]
     #[tokio::test]
-    async fn non_2xx_unauthorized_and_null_errors_return_tool_error(
+    async fn non_2xx_json_without_errors_returns_tool_error(
         #[case] status: usize,
         #[case] expected_status: &str,
         #[case] body: Value,

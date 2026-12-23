@@ -1131,7 +1131,7 @@ mod tests {
         let mut result = CallToolResult::success(vec![]);
         result.structured_content = Some(primary_data.clone());
 
-        let message = "Failed to read GraphQL response body: expected value at line 1 column 1";
+        let message = "Failed to read GraphQL response body: error decoding response body";
         let prefetch_result = CallToolResult::error(vec![ContentBlock::text(message)]);
 
         let nested = nest_app_tool_result(
@@ -1152,29 +1152,94 @@ mod tests {
         assert!(meta.get("structuredContent").is_none());
     }
 
-    #[test]
-    fn nest_app_tool_result_keeps_prefetch_when_primary_fails() {
-        let primary_error = json!({"errors": [{"message": "GraphQL request failed with HTTP status 502 Bad Gateway"}]});
-        let prefetch_data = json!({"data": {"x": 1}});
+    #[tokio::test]
+    async fn find_and_execute_app_tool_keeps_prefetch_when_primary_returns_non_2xx() {
+        let schema = Schema::parse("type Query { id: String, name: String }", "schema.graphql")
+            .unwrap()
+            .validate()
+            .unwrap();
+        let operation = |query: &str| {
+            Arc::new(
+                RawOperation::from((query.to_string(), None))
+                    .into_operation(
+                        &schema,
+                        None,
+                        MutationMode::All,
+                        false,
+                        false,
+                        true,
+                        &HashMap::new(),
+                        &HashMap::new(),
+                        &HashMap::new(),
+                    )
+                    .unwrap()
+                    .unwrap(),
+            )
+        };
 
-        let mut prefetch_result = CallToolResult::success(vec![]);
-        prefetch_result.structured_content = Some(prefetch_data.clone());
+        let app = App {
+            name: "MyApp".to_string(),
+            description: None,
+            resource: AppResource::Single(AppResourceSource::Local("test".to_string())),
+            csp_settings: None,
+            widget_settings: None,
+            uri: "ui://MyApp".parse().unwrap(),
+            tools: vec![AppTool {
+                operation: operation("query GetId { id }"),
+                labels: AppLabels::default(),
+                tool: Tool::new("GetId", "a description", JsonObject::new()),
+                extra_outputs: None,
+            }],
+            prefetch_operations: vec![PrefetchOperation {
+                operation: operation("query GetName { name }"),
+                prefetch_id: "pf1".to_string(),
+            }],
+        };
 
-        let nested = nest_app_tool_result(
-            CallToolResult::structured_error(primary_error.clone()),
-            "MyTool",
-            vec![("pf1".into(), prefetch_result)],
+        let mut server = mockito::Server::new_async().await;
+        let primary_mock = server
+            .mock("POST", "/")
+            .match_body(mockito::Matcher::Regex("GetId".to_string()))
+            .with_status(502)
+            .with_header("Content-Type", "text/html")
+            .with_body("<html>Bad Gateway</html>")
+            .expect(1)
+            .create_async()
+            .await;
+        let prefetch_mock = server
+            .mock("POST", "/")
+            .match_body(mockito::Matcher::Regex("GetName".to_string()))
+            .with_header("Content-Type", "application/json")
+            .with_body(r#"{"data": {"name": "Ada"}}"#)
+            .expect(1)
+            .create_async()
+            .await;
+
+        let result = find_and_execute_app_tool(
+            &[app],
+            "MyApp",
+            "GetId",
+            &HeaderMap::new(),
             None,
-        );
+            &server.url().parse().unwrap(),
+            &SharedRhaiEngine::new("rhai"),
+            None,
+        )
+        .await
+        .unwrap()
+        .unwrap();
 
-        assert_eq!(nested.is_error, Some(true));
-        let sc = nested.structured_content.unwrap();
-        assert_eq!(sc.get("result").unwrap(), &primary_error);
-        assert_eq!(sc.get("toolName").unwrap(), "MyTool");
-        assert_eq!(
-            sc.get("prefetch").unwrap().get("pf1").unwrap(),
-            &prefetch_data
+        primary_mock.assert();
+        prefetch_mock.assert();
+        assert_eq!(result.is_error, Some(true));
+        let content = result.structured_content.unwrap();
+        let message = content["result"]["errors"][0]["message"].as_str().unwrap();
+        assert!(
+            message.contains("502 Bad Gateway"),
+            "error message should include HTTP status: {message}"
         );
+        assert_eq!(content["toolName"], "GetId");
+        assert_eq!(content["prefetch"]["pf1"]["data"]["name"], "Ada");
     }
 
     #[test]
